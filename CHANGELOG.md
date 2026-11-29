@@ -2,6 +2,26 @@
 
 Each version's notes appear on its GitHub Release page.
 
+## 0.95.0
+
+- **UNLINK / RELINK from PR7-S.** A song laid out by PR7-S's composer now shows a LINKED button on the song strip,
+  next to SYNCED TO DAW. While it's lit, PR7-D's song track and PR7-S's track are one: edits on either side go to the
+  other (as before).
+  - **Click it to UNLINK**, for example once you've dragged the song's MIDI onto a studio instrument track. The two are
+    then separate:
+    - Edits, mutes and deletes stay on the side where you make them. PR7-S's changes aren't taken in, and edits here
+      aren't written back.
+    - The song track stops playing along with the DAW, so the kit isn't hit twice (once by the studio's MIDI, once by
+      the song track). Its own PLAY still plays it, so you can audition here.
+    - FOLLOW DAW keeps its setting for when you relink.
+  - **Click it again to RELINK.** It asks which version wins:
+    - **Take PR7-S's Version:** the song PR7-S sent while you were unlinked (the menu says so when it did), otherwise
+      what its file holds now.
+    - **Send This Version To PR7-S:** written to PR7-S's file, as any edit is.
+  - Unlinking and relinking are undo steps. The state is saved with the project, per PR7-D instance.
+- **Not checked here:** PR7-S's side, a separate program. PR7-D stops listening and writing while unlinked. Whether
+  PR7-S picks up the relinked version straight away depends on PR7-S reading its file again.
+
 ## 0.94.0
 
 A full optimization pass. Measured with the plugin's window open while a 180 BPM beat played, on each page, at 100%

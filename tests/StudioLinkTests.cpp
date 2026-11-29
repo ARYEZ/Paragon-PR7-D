@@ -6,6 +6,7 @@
 #include "PluginTestUtils.h"
 
 #include "song/StudioLink.h"
+#include "ui/SongTrack.h"
 
 namespace
 {
@@ -218,4 +219,113 @@ TEST_CASE ("STUDIO LINK: edits made here go back to the file once they stop; a p
     CHECK (! other.writeStudioLinkIfDue (0.0));
     CHECK (! other.writeStudioLinkIfDue (1.0e9));
     CHECK (! file.existsAsFile());
+}
+
+TEST_CASE ("STUDIO LINK 0.95.0: UNLINK: PR7-S's songs ignored, nothing written back, the DAW doesn't play the song (PLAY does); RELINK either way",
+           "[studio-link]")
+{
+    Plugin t;
+    const auto file = writeSong (t.folder.getChildFile ("link.xml"));
+    t.host.playing = false;
+    const auto load = song::link::make (song::link::Command::load, file.getFullPathName());
+    t.play (0.01, &load);
+    REQUIRE (t.p.applyStudioLink());
+    REQUIRE (t.p.getSong().isStudioLinked());
+
+    // UNLINK: one undo step, saved with the song.
+    REQUIRE (t.p.unlinkStudio());
+    CHECK (! t.p.unlinkStudio());   // (already)
+    CHECK (t.p.getSong().studioUnlinked);
+    CHECK (! t.p.getSong().isStudioLinked());
+    CHECK (t.p.getSong().followDaw);          // (FOLLOW DAW itself kept, for relinking)
+    CHECK (! t.p.getSong().playsWithDaw());
+    CHECK (song::Song::fromXml (*t.p.getSong().toXml()).studioUnlinked);
+
+    // The DAW playing: the song track silent (its MIDI is on a studio track now).
+    t.host.playing = true;
+    t.host.ppq = 0.0;
+    CHECK (onsets (t.play (1.0)).empty());
+    // The song track's own PLAY still plays it.
+    t.host.playing = false;
+    t.p.playSong (0.0);
+    auto o = onsets (t.play (1.0));
+    REQUIRE (o.size() == 2);
+    CHECK (o[1] - o[0] == 36000);
+    t.p.stopSong();
+
+    // An edit here: not written to PR7-S's file.
+    auto edited = t.p.getSong();
+    edited.blocks[0].hits[1].beat = 3.0;
+    t.p.setSong (edited);
+    CHECK (! t.p.writeStudioLinkIfDue (1000.0));
+    CHECK (! t.p.writeStudioLinkIfDue (1.0e9));
+    CHECK (song::Song::fromXml (*juce::XmlDocument::parse (file)).blocks[0].hits[1].beat == 1.5);
+
+    // PR7-S changes its song (a kick added on beat 2) and sends it: ignored here, remembered.
+    {
+        auto studios = song::Song::fromXml (*juce::XmlDocument::parse (file));
+        studios.blocks[0].hits.push_back ({ 2.0, BD, 1.0f });
+        studios.toXml()->writeTo (file);
+    }
+    t.play (0.01, &load);
+    CHECK (! t.p.applyStudioLink());
+    CHECK (t.p.hasMissedStudioSong());
+    CHECK (t.p.getSong().blocks[0].hits.size() == 2);
+    CHECK (t.p.getSong().blocks[0].hits[1].beat == 3.0);
+
+    // RELINK, taking PR7-S's version: its three hits, linked, playing with the DAW again; nothing written back.
+    REQUIRE (t.p.relinkStudio (true));
+    CHECK (t.p.getSong().isStudioLinked());
+    CHECK (t.p.getSong().playsWithDaw());
+    CHECK (t.p.getSong().blocks[0].hits.size() == 3);
+    CHECK (! t.p.hasMissedStudioSong());
+    CHECK (! t.p.writeStudioLinkIfDue (1.0e9));
+    t.host.playing = true;
+    t.host.ppq = 0.0;
+    CHECK (onsets (t.play (1.0)).size() == 3);
+
+    // Unlinked again, edited, RELINK sending this version: written to PR7-S's file once it stands still.
+    REQUIRE (t.p.unlinkStudio());
+    auto mine = t.p.getSong();
+    mine.blocks[0].hits.clear();
+    mine.blocks[0].hits.push_back ({ 0.5, SD, 1.0f });
+    t.p.setSong (mine);
+    REQUIRE (t.p.relinkStudio (false));
+    CHECK (t.p.getSong().isStudioLinked());
+    CHECK (! t.p.writeStudioLinkIfDue (2000.0));
+    REQUIRE (t.p.writeStudioLinkIfDue (2000.0 + ParagonX1AudioProcessor::studioWriteDelayMs + 10.0));
+    const auto written = song::Song::fromXml (*juce::XmlDocument::parse (file));
+    REQUIRE (written.blocks[0].hits.size() == 1);
+    CHECK (written.blocks[0].hits[0].beat == 0.5);
+    CHECK (! written.studioUnlinked);
+
+    // A song PR7-S never laid out has nothing to unlink.
+    ParagonX1AudioProcessor plain;
+    CHECK (! plain.unlinkStudio());
+    CHECK (! plain.relinkStudio (true));
+}
+
+TEST_CASE ("STUDIO LINK 0.95.0: the song strip's LINKED button shows only for PR7-S's song, unlinks, relinks", "[studio-link][ui]")
+{
+    Plugin t;
+    SongTrack strip (t.p);
+    strip.setBounds (0, 0, 1500, 148);
+    strip.syncLinked();
+    CHECK (! strip.getLinkedButton().isVisible());
+    const auto file = writeSong (t.folder.getChildFile ("link.xml"));
+    t.host.playing = false;
+    const auto load = song::link::make (song::link::Command::load, file.getFullPathName());
+    t.play (0.01, &load);
+    REQUIRE (t.p.applyStudioLink());
+    strip.syncLinked();
+    CHECK (strip.getLinkedButton().isVisible());
+    CHECK (strip.getLinkedButton().getButtonText() == "LINKED");
+    CHECK (strip.getLinkedButton().getToggleState());
+    strip.showLinkMenu();   // (linked: a click unlinks)
+    CHECK (t.p.getSong().studioUnlinked);
+    CHECK (strip.getLinkedButton().getButtonText() == "UNLINKED");
+    CHECK (! strip.getLinkedButton().getToggleState());
+    strip.relink (true);    // (the menu's first choice)
+    CHECK (t.p.getSong().isStudioLinked());
+    CHECK (strip.getLinkedButton().getButtonText() == "LINKED");
 }

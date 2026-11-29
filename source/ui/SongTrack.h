@@ -28,6 +28,12 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void visibilityChanged() override;
+    // 0.95.0: LINKED / UNLINKED from PR7-S: a click unlinks, or (unlinked) offers RELINK's two versions; `relink` is the
+    // choice (true: take PR7-S's). The button shows only for a song PR7-S laid out.
+    void showLinkMenu();
+    void relink (bool takeStudiosVersion);
+    void syncLinked();
+    juce::TextButton& getLinkedButton() noexcept { return linked; }
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
@@ -157,7 +163,7 @@ private:
     int dragTempo = -1;                       // a tempo change being dragged
     std::optional<song::Song> tempoDraft;     // ... the song as it would be (drawn while dragging)
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::TextButton record { "REC" }, follow { "FOLLOW DAW" }, synced { "SYNCED TO DAW" }, loop { "LOOP" }, click { "CLICK..." };
+    juce::TextButton record { "REC" }, follow { "FOLLOW DAW" }, synced { "SYNCED TO DAW" }, linked { "LINKED" }, loop { "LOOP" }, click { "CLICK..." };
     juce::TextButton cutTool { "CUT" };   // 0.63.0
     bool cutting = false;
     double cutHover = -1.0;   // the cut a click would make where the mouse is (-1: none)

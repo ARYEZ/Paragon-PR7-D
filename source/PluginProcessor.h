@@ -533,6 +533,11 @@ public:
     // wrote). Both called by the timer; public for the tests.
     bool applyStudioLink();
     bool writeStudioLinkIfDue (double nowMs);
+    // 0.95.0: UNLINK from PR7-S (song::Song::studioUnlinked; an undo step) and RELINK, taking PR7-S's version (the song it
+    // sent while unlinked, else its file) or sending this one back to it. False when there's nothing to do.
+    bool unlinkStudio();
+    bool relinkStudio (bool takeStudiosVersion);
+    bool hasMissedStudioSong() const noexcept { return studioMissed.isNotEmpty(); }   // PR7-S sent one while unlinked
     bool isStudioPaused() const noexcept { return studioPaused.load(); }
     int getStudioLoads() const noexcept { return studioLoads; }   // songs PR7-S has sent (the song strip notes a new one)
     static constexpr double studioWriteDelayMs = 400.0;
@@ -904,6 +909,8 @@ private:
     std::shared_ptr<const song::Song> studioWritten, studioSeen;
     double studioSeenAt = 0.0;
     int studioLoads = 0;
+    juce::String studioMissed;   // 0.95.0: the song file PR7-S sent while unlinked
+    bool loadStudioSong (const juce::File&);
     std::optional<song::Block> songClipboard;
     song::SlotMask songClipboardDrums = song::allSlots;
     // RECORD: the notes on their way from the audio thread; where the song is in the piece being played (for their beats).

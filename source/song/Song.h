@@ -107,6 +107,13 @@ namespace song
         // THE STUDIO LINK (0.83.0): the file PR7-S, the family's studio, laid this song out in (song/StudioLink.h);
         // edits here are written back to it. Empty: not linked.
         juce::String studioLink;
+        // 0.95.0: UNLINKED from PR7-S: PR7-S's songs aren't taken in, edits here aren't written back, and the song doesn't
+        // play with the DAW (as FOLLOW DAW off: its MIDI is on a studio track now; the song track's own PLAY still plays
+        // it). Saved with the project; relinked, one side's version is taken (the processor's relinkStudio).
+        bool studioUnlinked = false;
+        bool isStudioLinked() const noexcept { return studioLink.isNotEmpty() && ! studioUnlinked; }
+        // FOLLOW DAW as it plays: off while unlinked from PR7-S.
+        bool playsWithDaw() const noexcept { return followDaw && ! (studioUnlinked && studioLink.isNotEmpty()); }
         bool hasLoop() const noexcept { return loopOn && loopEnd > loopStart + 1.0e-9; }
 
         double beatsPerBar() const noexcept { return numerator * 4.0 / juce::jmax (1, denominator); }   // the first bars'
@@ -116,7 +123,8 @@ namespace song
         {
             return numerator == o.numerator && denominator == o.denominator && blocks == o.blocks && meters == o.meters
                 && tempos == o.tempos && followDaw == o.followDaw && syncedToDaw == o.syncedToDaw && loopOn == o.loopOn && loopStart == o.loopStart
-                && loopEnd == o.loopEnd && click == o.click && countIn == o.countIn && studioLink == o.studioLink;
+                && loopEnd == o.loopEnd && click == o.click && countIn == o.countIn && studioLink == o.studioLink
+                && studioUnlinked == o.studioUnlinked;
         }
 
         // BARS (0.11.0), with the time signature changes: the time signature at a beat; every bar line from the start

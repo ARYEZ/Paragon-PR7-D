@@ -1384,6 +1384,15 @@ TEST_CASE ("Render the editor to a PNG", "[.][snapshot]")
             strip.mouseDrag (ev (to));
         }
     }
+    // PARAGON_SNAPSHOT_LINK=1|2 (0.95.0, with SONG=1): the song as PR7-S laid it out (a link file named): LINKED; =2 UNLINKED.
+    if (const auto link = env ("PARAGON_SNAPSHOT_LINK"); link.isNotEmpty())
+    {
+        auto s = processor.getSong();
+        s.studioLink = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pr7s-link.xml").getFullPathName();
+        s.studioUnlinked = link == "2";
+        processor.setSong (s);
+        view->getSongTrack().syncLinked();
+    }
     // PARAGON_SNAPSHOT_CUT=1 (0.63.0, with SONG=1): THE CUT TOOL on, the mouse over the third block's bar 2 (the line
     // where a click would cut).
     if (env ("PARAGON_SNAPSHOT_CUT") == "1")

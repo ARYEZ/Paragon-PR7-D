@@ -1049,12 +1049,23 @@ bool ParagonX1AudioProcessor::applyStudioLink()
     const auto message = studioMailbox.take();
     if (! message.has_value() || message->command != song::link::Command::load)
         return false;
-    const juce::File file (message->path);
+    // 0.95.0: UNLINKED: PR7-S's song isn't taken in (its file is remembered, for RELINK's "take PR7-S's version").
+    if (songData != nullptr && songData->studioUnlinked && songData->studioLink.isNotEmpty())
+    {
+        studioMissed = message->path;
+        return false;
+    }
+    return loadStudioSong (juce::File (message->path));
+}
+
+bool ParagonX1AudioProcessor::loadStudioSong (const juce::File& file)
+{
     const auto xml = juce::XmlDocument::parse (file);
     if (xml == nullptr || ! xml->hasTagName ("Song"))
         return false;
     auto loaded = song::Song::fromXml (*xml);
     loaded.studioLink = file.getFullPathName();
+    loaded.studioUnlinked = false;
     loaded.followDaw = true;   // (it plays with the studio's playhead)
     // The song track's own settings stay as they were here (the loop, the click, the count-in).
     loaded.loopOn = songData->loopOn;
@@ -1071,7 +1082,7 @@ bool ParagonX1AudioProcessor::applyStudioLink()
 bool ParagonX1AudioProcessor::writeStudioLinkIfDue (double nowMs)
 {
     const auto current = songData;
-    if (current == nullptr || current->studioLink.isEmpty() || current == studioWritten
+    if (current == nullptr || ! current->isStudioLinked() || current == studioWritten
         || (studioWritten != nullptr && *current == *studioWritten))
         return false;
     if (current != studioSeen)
@@ -1087,6 +1098,41 @@ bool ParagonX1AudioProcessor::writeStudioLinkIfDue (double nowMs)
     if (! current->toXml()->writeTo (temp.getFile()) || ! temp.overwriteTargetFileWithTemporary())
         return false;
     studioWritten = current;
+    return true;
+}
+
+// 0.95.0: UNLINK / RELINK.
+bool ParagonX1AudioProcessor::unlinkStudio()
+{
+    if (songData == nullptr || ! songData->isStudioLinked())
+        return false;
+    auto s = *songData;
+    s.studioUnlinked = true;
+    studioMissed.clear();
+    setSong (std::move (s));   // (an undo step)
+    return true;
+}
+
+bool ParagonX1AudioProcessor::relinkStudio (bool takeStudios)
+{
+    if (songData == nullptr || songData->studioLink.isEmpty() || ! songData->studioUnlinked)
+        return false;
+    if (takeStudios)
+    {
+        // PR7-S's version: the song it sent while unlinked, else what its file holds now.
+        const juce::File file (studioMissed.isNotEmpty() ? studioMissed : songData->studioLink);
+        if (! file.existsAsFile() || ! loadStudioSong (file))
+            return false;
+    }
+    else
+    {
+        // This version: linked again, and written to PR7-S's file (once it has stood still, as any edit).
+        auto s = *songData;
+        s.studioUnlinked = false;
+        setSong (std::move (s));
+        studioWritten = nullptr;
+    }
+    studioMissed.clear();
     return true;
 }
 
@@ -4507,7 +4553,7 @@ void ParagonX1AudioProcessor::installSong (std::shared_ptr<const song::Song> new
         std::erase_if (playback->events, [this] (const song::Hit& h) { return (*songHeard & song::slotBit (h.slot)) == 0; });
     playback->endBeat = newSong->endBeat();
     playback->timing.tempos = newSong->tempos;
-    playback->followDaw = newSong->followDaw;
+    playback->followDaw = newSong->playsWithDaw();   // (0.95.0: not while unlinked from PR7-S)
     playback->loopOn = newSong->hasLoop();
     playback->loopStart = newSong->loopStart;
     playback->loopEnd = newSong->loopEnd;
@@ -4772,7 +4818,7 @@ double ParagonX1AudioProcessor::getSongPlayhead() const noexcept
 {
     if (const auto at = songPosition.load(); at >= 0.0)
         return at;
-    return songData != nullptr && songData->followDaw ? dawCursor.load() : -1.0;
+    return songData != nullptr && songData->playsWithDaw() ? dawCursor.load() : -1.0;
 }
 
 double ParagonX1AudioProcessor::SongPlayback::barLengthAt (double beat) const noexcept
