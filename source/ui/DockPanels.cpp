@@ -1,4 +1,6 @@
 #include "DockPanels.h"
+
+#include "ui/UpdatePanel.h"
 #include "NoteNames.h"
 
 #include "Parameters.h"
@@ -212,7 +214,18 @@ SettingsPage::SettingsPage (ParagonX1AudioProcessor& p)
     Finish::changes().addChangeListener (this);
     showFinish();
 
-    for (auto* component : std::initializer_list<juce::Component*> { &openFolder, &obsidian, &aurora })
+    // CHECK FOR UPDATES (0.96.0).
+    setUpdateReady ({});
+    checkUpdates.onClick = [this] { if (onCheckUpdates) onCheckUpdates(); };
+    autoUpdates.setTooltip ("Ask GitHub for a newer PR7-D once a day, when a PR7-D window opens; a newer one only lights CHECK FOR UPDATES");
+    autoUpdates.onClick = [this]
+    {
+        pr7dupdates::settings::setAutoCheck (! pr7dupdates::settings::autoCheck());
+        showAutoUpdates();
+    };
+    showAutoUpdates();
+
+    for (auto* component : std::initializer_list<juce::Component*> { &openFolder, &obsidian, &aurora, &checkUpdates, &autoUpdates })
         addAndMakeVisible (component);
     processor.rigBroadcaster.addChangeListener (this);
 
@@ -368,6 +381,25 @@ void SettingsPage::showFinish()
     repaint();
 }
 
+void SettingsPage::setUpdateReady (const juce::String& version)
+{
+    const auto ready = version.isNotEmpty();
+    checkUpdates.setButtonText (ready ? "UPDATE READY: " + version : juce::String ("CHECK FOR UPDATES"));
+    checkUpdates.setTooltip (ready ? "PR7-D " + version + " is out: its notes, and UPDATE / DOWNLOAD ONLY"
+                                   : juce::String ("Ask GitHub whether there's a newer PR7-D"));
+    styleButton (checkUpdates, ready);
+    checkUpdates.setColour (juce::TextButton::textColourOnId, ParagonColours::accent);
+    checkUpdates.setToggleState (ready, juce::dontSendNotification);   // (lit: on, with the gradient's bar)
+}
+
+void SettingsPage::showAutoUpdates()
+{
+    const auto on = pr7dupdates::settings::autoCheck();
+    styleButton (autoUpdates, on);
+    autoUpdates.setColour (juce::TextButton::textColourOnId, ParagonColours::accent);
+    autoUpdates.setToggleState (on, juce::dontSendNotification);
+}
+
 void SettingsPage::paint (juce::Graphics& g)
 {
     const auto section = [&g] (juce::Rectangle<int> area, const juce::String& title, const juce::String& body)
@@ -418,7 +450,7 @@ void SettingsPage::resized()
     finishArea = rigsArea.removeFromRight (rigsArea.getWidth() / 2 - 6);   // (0.87.0) beside PRESETS
     rigsArea.removeFromRight (12);
     area.removeFromTop (12);
-    aboutArea = area.removeFromBottom (150);
+    aboutArea = area.removeFromBottom (186);   // (0.96.0: room for CHECK FOR UPDATES)
     area.removeFromBottom (12);
     midiArea = area;
     {
@@ -460,4 +492,8 @@ void SettingsPage::resized()
     const auto buttonWidth = juce::jmin (150, (finishButtons.getWidth() - 12) / 2);
     obsidian.setBounds (finishButtons.removeFromLeft (buttonWidth));
     aurora.setBounds (finishButtons.withTrimmedLeft (12).removeFromLeft (buttonWidth));
+    auto updateKeys = aboutArea.reduced (24, 18).removeFromBottom (30);
+    checkUpdates.setBounds (updateKeys.removeFromLeft (220));
+    updateKeys.removeFromLeft (10);
+    autoUpdates.setBounds (updateKeys.removeFromLeft (170));
 }

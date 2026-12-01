@@ -2,6 +2,7 @@
 
 #include "Parameters.h"
 #include "PluginEditor.h"
+#include "ui/UpdatePanel.h"
 #include "PluginProcessor.h"
 #include "dsp/effects/Drive.h"
 #include "dsp/effects/LoFi.h"
@@ -1353,6 +1354,26 @@ TEST_CASE ("Render the editor to a PNG", "[.][snapshot]")
     // PARAGON_SNAPSHOT_PROGRESS=1 (0.40.0): the progress box over the page, a bounce 62% done, with CANCEL.
     if (env ("PARAGON_SNAPSHOT_PROGRESS") == "1")
         view->getProgressBox().show ({ "BOUNCING THE SONG TO AUDIO", [] { return 0.62; }, [] {} });
+    // PARAGON_SNAPSHOT_UPDATE=1 (0.96.0): CHECK FOR UPDATES' panel over SETTINGS with a newer version found (an answer
+    // made here, no network), the key lit.
+    if (env ("PARAGON_SNAPSHOT_UPDATE") == "1")
+    {
+        paragon::updates::Release release;
+        release.version = "0.97.0";
+        release.notes = "- **CHECK FOR UPDATES** in SETTINGS > ABOUT.\n- A newer version's notes, then UPDATE / DOWNLOAD ONLY / LATER.\n"
+                        "- UPDATE puts it in place when you close your DAW.\n\n## Installing\nnot shown";
+        release.assets.push_back ({ "ParagonPR7-D-v0.97.0-Windows-VST3.zip", "https://example.com/x.zip", 9000000 });
+        auto older = release;
+        older.version = "0.96.5";
+        older.notes = "- The kit view's lights quicker.\n- A fix for the song track's loop.";
+        older.assets.clear();
+        auto source = pr7dupdates::source();
+        source.currentVersion = "0.96.0";
+        const auto answer = paragon::updates::answerFrom (source, { release, older }, paragon::updates::Platform::windows);
+        view->showPage (MainView::Page::settings);
+        view->getUpdatePanel().showAnswer (answer, true);    // (the quiet check: the key lit)
+        view->getUpdatePanel().showAnswer (answer, false);   // (then pressed)
+    }
     // PARAGON_SNAPSHOT_GROOVESWINDOW=1 (0.45.0, with PAGE=grooves): GROOVES in its own window (the plugin's window shows
     // where it went; the window's page written beside the snapshot as "<name>-window.png").
     if (env ("PARAGON_SNAPSHOT_GROOVESWINDOW") == "1")

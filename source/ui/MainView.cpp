@@ -206,6 +206,14 @@ MainView::MainView (ParagonX1AudioProcessor& processorToShow)
     machine.getChosen = [this] { return drumPage.getSelected(); };
     machine.onChoose = [this] (int slot) { drumPage.clickRow (slot, {}); };
     drumPage.onViewChanged = [this] (DrumPage::View) { updateMachine(); };
+    // CHECK FOR UPDATES (0.96.0): SETTINGS' key opens the panel; a download shows in the progress box; once a window
+    // opens, "UPDATED TO x.y.z" (or why not) and the day's quiet check, which only lights the key.
+    addChildComponent (updatePanel);
+    settingsPage.onCheckUpdates = [this] { updatePanel.checkNow(); };
+    updatePanel.onLitChanged = [this] { settingsPage.setUpdateReady (updatePanel.isLit() ? updatePanel.getReadyVersion() : juce::String()); };
+    updatePanel.showProgress = [this] (ProgressBox::Job job) { progressBox.show (std::move (job)); };
+    updatePanel.afterLoad();
+    updatePanel.checkIfDue();
     addChildComponent (progressBox);
     songTrack.onOpenCreator = [this]
     {
@@ -479,6 +487,8 @@ void MainView::updateMachine()
     machine.setVisible (shown);
     if (shown)
         machine.toFront (false);
+    if (updatePanel.isVisible())
+        updatePanel.toFront (false);
     if (progressBox.isVisible())
         progressBox.toFront (false);   // (a long job's box stays over everything)
     drumPage.setVisible (page == Page::drums && ! shown);
@@ -743,6 +753,7 @@ void MainView::resized()
     songCreator.setBounds (pageArea);
     machine.setBounds (machineArea);
     progressBox.setCentrePosition (getLocalBounds().getCentre());
+    updatePanel.setCentrePosition (getLocalBounds().getCentre());
 }
 
 void MainView::showSong (bool shown)

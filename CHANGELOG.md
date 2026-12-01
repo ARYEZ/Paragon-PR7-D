@@ -2,6 +2,31 @@
 
 Each version's notes appear on its GitHub Release page.
 
+## 0.96.0
+
+- **CHECK FOR UPDATES**, in SETTINGS > ABOUT, as the studio (PR7-S) got in its 0.296.0-0.299.1. It asks GitHub for
+  PR7-D's releases. You get either UP TO DATE, or "x.y.z IS READY" with the notes of every version newer than yours and
+  three choices:
+  - **UPDATE:** downloads the zip (with a progress bar and CANCEL), unpacks it, and sets it to replace this PR7-D
+    **when you close your DAW**. A plug-in can't replace itself while the DAW has it loaded: Windows locks the file.
+    So a small helper script waits for the DAW to close, then copies the new `Paragon PR7-D.vst3` over the one the
+    DAW loaded. It doesn't restart anything. Open the DAW again and you're on the new version.
+  - **DOWNLOAD ONLY:** just the zip, into Documents\Paragon\Paragon PR7-D\Updates, to install yourself.
+  - **LATER:** closes the panel.
+- **If PR7-D's folder can't be written** (C:\Program Files\Common Files\VST3 needs admin rights for that), it says
+  so and opens the unpacked folder, so you can copy `Paragon PR7-D.vst3` in by hand with the DAW closed.
+- **CHECK EVERY DAY** (on at first): when a PR7-D window opens, it checks quietly at most once a day. A newer version
+  only lights the key ("UPDATE READY: x.y.z"); nothing pops up.
+- **After an update:** the next PR7-D window you open says "UPDATED TO x.y.z" once. If the update was left for the DAW
+  but the version didn't change after the DAW was closed and opened again, it says it didn't install and points to
+  `update log.txt` in the Updates folder.
+- **On Windows, a small console window stays open until you close the DAW.** That's the helper waiting; closing that
+  window cancels the update.
+- **The code:** PR7-S's own update code (`Updates.h` / `Updates.cpp`), copied unchanged. On Linux, JUCE now goes
+  through libcurl for HTTPS.
+- **Not checked here:** the swap inside a real DAW on Windows (this machine is Linux, with no DAW). The helper,
+  unpacking, notes and panel are tested. Linux's helper is run for real in the tests.
+
 ## 0.95.0
 
 - **UNLINK / RELINK from PR7-S.** A song laid out by PR7-S's composer now shows a LINKED button on the song strip,
