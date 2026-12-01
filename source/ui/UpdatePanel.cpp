@@ -24,7 +24,8 @@ namespace pr7dupdates
     juce::File bundleOf (const juce::File& module)
     {
         for (auto folder = module.getParentDirectory(); folder != folder.getParentDirectory(); folder = folder.getParentDirectory())
-            if (folder.getFileExtension().equalsIgnoreCase (".vst3"))
+            // (A name before ".vst3": Linux's VST3 folder is "~/.vst3" itself, never to be taken for the bundle.)
+            if (const auto name = folder.getFileName(); name.endsWithIgnoreCase (".vst3") && name.length() > 5)
                 return folder;
         return {};
     }

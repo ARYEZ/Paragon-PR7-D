@@ -28,7 +28,7 @@ namespace pr7dupdates
 
     // The .vst3 bundle a module is inside: its nearest folder named *.vst3 above it (Windows: the module is
     // "<bundle>/Contents/x86_64-win/Paragon PR7-D.vst3", Linux "<bundle>/Contents/x86_64-linux/Paragon PR7-D.so").
-    // None when the module isn't inside one (a test program, a single-file VST3).
+    // None when the module isn't inside one (a test program, a single-file VST3); "~/.vst3" (Linux's VST3 folder) isn't one.
     juce::File bundleOf (const juce::File& module);
     juce::File loadedBundle();   // this module's (juce::File::currentExecutableFile inside a plug-in is the module)
 
