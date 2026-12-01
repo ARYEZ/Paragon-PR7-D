@@ -5,6 +5,7 @@
 #include "dsp/synth/NoteMap.h"
 #include "ui/Logo.h"
 #include "ui/ParagonLookAndFeel.h"
+#include "ui/Finish.h"
 
 namespace
 {
@@ -497,6 +498,15 @@ void KitView::updateLights()
     // every quarter second, the glitch and the rolling band (0.60.0). Repainted only when something changes.
     if (highlight.on)
         return;
+    // 0.93.0: HOLOGRAMS off (the DRUMS page's key, in any PR7-D window): nothing of them to redraw.
+    if (const auto shown = Finish::getHolograms(); shown != hologramsSetting)
+    {
+        hologramsSetting = shown;
+        for (int side = 0; side < numHolograms; ++side)
+            repaint (hologramArea (side));
+    }
+    if (! hologramsSetting)
+        return;
     auto kick = 0.0f;
     for (int slot = 0; slot < synth::drums::numSlots; ++slot)
         if (pieceOf (slot) == 0)
@@ -545,6 +555,11 @@ void KitView::paint (juce::Graphics& g)
     if (! shownAt.kit.isValid())
         return;
     const auto area = shownAt.area;
+    // 0.94.0: every picture below is drawn at the screen's own pixel size, so the transform is a translation only; at
+    // low quality JUCE copies it to the nearest whole pixel. At the default (high) quality a translation with a fraction
+    // of a pixel in it (the window scaled to fit the screen puts the view between pixels) resampled every pixel of the
+    // kit on each repaint: half the window's CPU while a beat played on the KIT VIEW.
+    g.setImageResamplingQuality (juce::Graphics::lowResamplingQuality);
 
     // Screen pixels -> the view: copied, not resampled. The context's own scale cancels this one, and the picture's
     // corner sits on a whole screen pixel (between two, every pixel would be smoothed again).
@@ -623,7 +638,7 @@ void KitView::paint (juce::Graphics& g)
         g.drawImageTransformed (lit, place (shownAt.litAt[(size_t) k]));
     }
     g.setOpacity (1.0f);
-    if (! highlight.on && hologramsShown)
+    if (! highlight.on && hologramsShown && Finish::getHolograms())
         paintHolograms (g, place, scale);
 
 

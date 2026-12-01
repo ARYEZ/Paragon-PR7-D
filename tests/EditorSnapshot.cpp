@@ -2,6 +2,7 @@
 
 #include "Parameters.h"
 #include "PluginEditor.h"
+#include "ui/UpdatePanel.h"
 #include "PluginProcessor.h"
 #include "dsp/effects/Drive.h"
 #include "dsp/effects/LoFi.h"
@@ -45,6 +46,7 @@
 //   PARAGON_SNAPSHOT_DGKIT=<kit file> a DrumGizmo kit (0.27.0) loaded LIGHT from your computer (none ships with the
 //                                    tests): DRUMS shows the snare's layers; with PAGE=mixer its channels after a hit;
 //                                    PARAGON_SNAPSHOT_LAYER=<audio file>: that sample as the kick's LAYER (0.29.0)
+//   PARAGON_SNAPSHOT_MISSING=1     the CHINA from a pack folder that's gone: where it looked and why (0.93.1)
 //   PARAGON_SNAPSHOT_NOTES=1         the kick, snare and closed hat's keys held on the keyboard (they light)
 //   PARAGON_SNAPSHOT_MIDI=1          demo MIDI links and a knob learning (with PAGE=settings: the links list)
 TEST_CASE ("Render the editor to a PNG", "[.][snapshot]")
@@ -159,6 +161,8 @@ TEST_CASE ("Render the editor to a PNG", "[.][snapshot]")
         return f == "aurora" || f == "neon" || f == "white" || f == "2" ? Finish::Type::aurora : Finish::Type::obsidian;
     };
     Finish::set (finishFrom (env ("PARAGON_SNAPSHOT_FINISH")), false);
+    // 0.93.0: PARAGON_SNAPSHOT_HOLOGRAMS=0: the KIT VIEW with its holograms hidden (HOLOGRAMS off; not saved).
+    Finish::setHolograms (env ("PARAGON_SNAPSHOT_HOLOGRAMS") != "0", false);
     std::unique_ptr<juce::AudioProcessorEditor> editor (processor.createEditor());
     auto* view = dynamic_cast<MainView*> (editor->getChildComponent (0));
     REQUIRE (view != nullptr);
@@ -439,7 +443,7 @@ TEST_CASE ("Render the editor to a PNG", "[.][snapshot]")
         }
         if (env ("PARAGON_SNAPSHOT_DRUMS") != "2" && env ("PARAGON_SNAPSHOT_KIT").isEmpty() && env ("PARAGON_SNAPSHOT_ARTIC").isEmpty()
             && env ("PARAGON_SNAPSHOT_VELOCITY").isEmpty() && env ("PARAGON_SNAPSHOT_INSTRUMENT").isEmpty()
-            && env ("PARAGON_SNAPSHOT_LAYERS").isEmpty())
+            && env ("PARAGON_SNAPSHOT_LAYERS").isEmpty() && env ("PARAGON_SNAPSHOT_MISSING").isEmpty())
             drums.select (juce::jmax (1, env ("PARAGON_SNAPSHOT_DRUM").getIntValue()) - 1);
         if (env ("PARAGON_SNAPSHOT_DRUMS") == "1")
         {
@@ -482,6 +486,23 @@ TEST_CASE ("Render the editor to a PNG", "[.][snapshot]")
             juce::MidiBuffer midi;
             midi.addEvent (juce::MidiMessage::noteOn (1, 38, (juce::uint8) 90), 0);
             processor.processBlock (buffer, midi);
+            drums.resized();
+            drums.refreshPictures();
+        }
+        // 0.93.1: PARAGON_SNAPSHOT_MISSING=1: the CHINA brought from a pack whose folder has since moved: the DRUM view
+        // saying where it looked and why.
+        if (env ("PARAGON_SNAPSHOT_MISSING") == "1")
+        {
+            const auto gone = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ParagonX1SnapshotGone/PAISTE CHINA");
+            gone.getParentDirectory().deleteRecursively();
+            processor.rememberKit ("PAISTE CHINA", gone);
+            const auto chn = (int) synth::drums::notemap::CHN;
+            if (auto* model = processor.getParameters().getParameter (ParamIDs::drum (chn, "Model")))
+                model->setValueNotifyingHost (model->convertTo0to1 ((float) synth::drums::Model::sample));
+            processor.loadInstrumentRef (chn, "packon|" + juce::String (chn) + ",33|{kit:PAISTE CHINA}/.");
+            processor.waitForInstruments();
+            drums.showView (DrumPage::View::drum);
+            drums.select (chn);
             drums.resized();
             drums.refreshPictures();
         }
@@ -1333,6 +1354,26 @@ TEST_CASE ("Render the editor to a PNG", "[.][snapshot]")
     // PARAGON_SNAPSHOT_PROGRESS=1 (0.40.0): the progress box over the page, a bounce 62% done, with CANCEL.
     if (env ("PARAGON_SNAPSHOT_PROGRESS") == "1")
         view->getProgressBox().show ({ "BOUNCING THE SONG TO AUDIO", [] { return 0.62; }, [] {} });
+    // PARAGON_SNAPSHOT_UPDATE=1 (0.96.0): CHECK FOR UPDATES' panel over SETTINGS with a newer version found (an answer
+    // made here, no network), the key lit.
+    if (env ("PARAGON_SNAPSHOT_UPDATE") == "1")
+    {
+        paragon::updates::Release release;
+        release.version = "0.97.0";
+        release.notes = "- **CHECK FOR UPDATES** in SETTINGS > ABOUT.\n- A newer version's notes, then UPDATE / DOWNLOAD ONLY / LATER.\n"
+                        "- UPDATE puts it in place when you close your DAW.\n\n## Installing\nnot shown";
+        release.assets.push_back ({ "ParagonPR7-D-v0.97.0-Windows-VST3.zip", "https://example.com/x.zip", 9000000 });
+        auto older = release;
+        older.version = "0.96.5";
+        older.notes = "- The kit view's lights quicker.\n- A fix for the song track's loop.";
+        older.assets.clear();
+        auto source = pr7dupdates::source();
+        source.currentVersion = "0.96.0";
+        const auto answer = paragon::updates::answerFrom (source, { release, older }, paragon::updates::Platform::windows);
+        view->showPage (MainView::Page::settings);
+        view->getUpdatePanel().showAnswer (answer, true);    // (the quiet check: the key lit)
+        view->getUpdatePanel().showAnswer (answer, false);   // (then pressed)
+    }
     // PARAGON_SNAPSHOT_GROOVESWINDOW=1 (0.45.0, with PAGE=grooves): GROOVES in its own window (the plugin's window shows
     // where it went; the window's page written beside the snapshot as "<name>-window.png").
     if (env ("PARAGON_SNAPSHOT_GROOVESWINDOW") == "1")
@@ -1363,6 +1404,15 @@ TEST_CASE ("Render the editor to a PNG", "[.][snapshot]")
             strip.mouseDown (ev (from));
             strip.mouseDrag (ev (to));
         }
+    }
+    // PARAGON_SNAPSHOT_LINK=1|2 (0.95.0, with SONG=1): the song as PR7-S laid it out (a link file named): LINKED; =2 UNLINKED.
+    if (const auto link = env ("PARAGON_SNAPSHOT_LINK"); link.isNotEmpty())
+    {
+        auto s = processor.getSong();
+        s.studioLink = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("pr7s-link.xml").getFullPathName();
+        s.studioUnlinked = link == "2";
+        processor.setSong (s);
+        view->getSongTrack().syncLinked();
     }
     // PARAGON_SNAPSHOT_CUT=1 (0.63.0, with SONG=1): THE CUT TOOL on, the mouse over the third block's bar 2 (the line
     // where a click would cut).

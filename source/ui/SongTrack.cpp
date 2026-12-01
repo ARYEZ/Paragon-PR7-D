@@ -54,7 +54,7 @@ SongTrack::SongTrack (ParagonX1AudioProcessor& p) : processor (p)
     // EXPORT MIDI with FOLLOW DAW on: a reminder (the song on a DAW track as well plays every hit twice).
     const auto remind = [this]
     {
-        if (processor.getSong().followDaw)
+        if (processor.getSong().playsWithDaw())
             showNote ("Playing the song from a DAW track? Turn FOLLOW DAW off, or each hit plays twice.", 10.0);
     };
     exportButton.makeDragFile = [this, remind]
@@ -113,6 +113,15 @@ SongTrack::SongTrack (ParagonX1AudioProcessor& p) : processor (p)
             showNote ("SYNCED TO DAW: SPACE starts and stops your DAW; the song plays with it.", 5.0);
     };
     addAndMakeVisible (synced);
+    // 0.95.0: LINKED / UNLINKED from PR7-S (shown only for a song PR7-S laid out).
+    linked.setClickingTogglesState (false);
+    linked.setColour (juce::TextButton::textColourOnId, ParagonColours::accent);
+    linked.setTooltip ("LINKED: this song track and PR7-S's track for it are one: edits here go to PR7-S, PR7-S's go here. "
+                       "Click to UNLINK (when the song's MIDI is on a studio track): the two are separate, edits stay where you make "
+                       "them, and the song track stops playing with the DAW (its own PLAY still plays it). Click again to relink, "
+                       "taking PR7-S's version or sending this one to it.");
+    linked.onClick = [this] { showLinkMenu(); };
+    addChildComponent (linked);
     // THE LOOP AREA and THE CLICK (0.44.0).
     loop.setClickingTogglesState (false);
     loop.setColour (juce::TextButton::textColourOnId, ParagonColours::accent);
@@ -284,6 +293,8 @@ void SongTrack::resized()
     top.removeFromLeft (8);
     follow.setBounds (top.removeFromLeft (98).reduced (2, 2));
     synced.setBounds (top.removeFromLeft (118).reduced (2, 2));
+    if (linked.isVisible())
+        linked.setBounds (top.removeFromLeft (92).reduced (2, 2));   // 0.95.0
     loop.setBounds (top.removeFromLeft (58).reduced (2, 2));    // 0.44.0
     click.setBounds (top.removeFromLeft (92).reduced (2, 2));
     top.removeFromLeft (8);
@@ -294,6 +305,51 @@ void SongTrack::resized()
     scroll.setBounds (area.removeFromBottom (10).reduced (0, 1));   // 0.43.0
     lane = area;
     syncScroll();
+}
+
+// 0.95.0: UNLINK / RELINK from PR7-S.
+void SongTrack::syncLinked()
+{
+    const auto& s = processor.getSong();
+    const auto shown = s.studioLink.isNotEmpty();
+    const auto on = s.isStudioLinked();
+    if (shown != linked.isVisible())
+    {
+        linked.setVisible (shown);
+        resized();
+    }
+    linked.setButtonText (on ? "LINKED" : "UNLINKED");
+    linked.setToggleState (on, juce::dontSendNotification);
+}
+
+void SongTrack::showLinkMenu()
+{
+    if (processor.getSong().isStudioLinked())
+    {
+        if (processor.unlinkStudio())
+            showNote ("UNLINKED from PR7-S: edits stay where you make them; the song track doesn't play with the DAW (PLAY still plays it).", 8.0);
+        syncLinked();
+        return;
+    }
+    juce::PopupMenu menu;
+    menu.addSectionHeader ("RELINK WITH PR7-S");
+    menu.addItem (1, processor.hasMissedStudioSong() ? "Take PR7-S's Version (it changed while unlinked)" : "Take PR7-S's Version");
+    menu.addItem (2, "Send This Version To PR7-S");
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&linked), [safe = juce::Component::SafePointer<SongTrack> (this)] (int r)
+    {
+        if (safe == nullptr || r == 0)
+            return;
+        safe->relink (r == 1);
+    });
+}
+
+void SongTrack::relink (bool takeStudios)
+{
+    if (processor.relinkStudio (takeStudios))
+        showNote (takeStudios ? "LINKED again: PR7-S's version taken." : "LINKED again: this version goes to PR7-S.", 6.0);
+    else
+        showNote ("Couldn't relink: PR7-S's song file isn't there any more.", 8.0);
+    syncLinked();
 }
 
 void SongTrack::visibilityChanged()
@@ -1206,7 +1262,7 @@ void SongTrack::togglePlay()
     else
     {
         // 0.82.0: FOLLOW DAW on: from where the DAW's playhead stands.
-        if (const auto cursor = processor.getDawCursor(); processor.getSong().followDaw && cursor >= 0.0 && processor.getSongPosition() < 0.0)
+        if (const auto cursor = processor.getDawCursor(); processor.getSong().playsWithDaw() && cursor >= 0.0 && processor.getSongPosition() < 0.0)
             startBeat = cursor;
         processor.playSong (startBeat);
         if (processor.isSongRecording() && processor.getSong().countIn)
@@ -1559,6 +1615,7 @@ void SongTrack::timerCallback()
     }
     follow.setToggleState (processor.getSong().followDaw, juce::dontSendNotification);
     synced.setToggleState (processor.getSong().syncedToDaw, juce::dontSendNotification);
+    syncLinked();
     syncButtons();
     // THE STUDIO LINK (0.83.0): a song laid out by PR7-S's composer just arrived.
     if (const auto loads = processor.getStudioLoads(); loads != seenStudioLoads)
@@ -1592,7 +1649,7 @@ void SongTrack::timerCallback()
     }
     play.setButtonText (processor.isSongPlaying() ? "STOP" : "PLAY");
     // 0.82.0: FOLLOW DAW on: PLAY's start is wherever the DAW's playhead stands (moved there in the DAW, stopped too).
-    if (const auto cursor = processor.getDawCursor(); processor.getSong().followDaw && cursor >= 0.0 && ! processor.isSongPlaying()
+    if (const auto cursor = processor.getDawCursor(); processor.getSong().playsWithDaw() && cursor >= 0.0 && ! processor.isSongPlaying()
                                                        && processor.getSongPosition() < 0.0 && std::abs (cursor - startBeat) > 1.0e-6)
     {
         startBeat = cursor;

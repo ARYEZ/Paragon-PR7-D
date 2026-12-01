@@ -2,6 +2,107 @@
 
 Each version's notes appear on its GitHub Release page.
 
+## 0.96.0
+
+- **CHECK FOR UPDATES**, in SETTINGS > ABOUT, as the studio (PR7-S) got in its 0.296.0-0.299.1. It asks GitHub for
+  PR7-D's releases. You get either UP TO DATE, or "x.y.z IS READY" with the notes of every version newer than yours and
+  three choices:
+  - **UPDATE:** downloads the zip (with a progress bar and CANCEL), unpacks it, and sets it to replace this PR7-D
+    **when you close your DAW**. A plug-in can't replace itself while the DAW has it loaded: Windows locks the file.
+    So a small helper script waits for the DAW to close, then copies the new `Paragon PR7-D.vst3` over the one the
+    DAW loaded. It doesn't restart anything. Open the DAW again and you're on the new version.
+  - **DOWNLOAD ONLY:** just the zip, into Documents\Paragon\Paragon PR7-D\Updates, to install yourself.
+  - **LATER:** closes the panel.
+- **If PR7-D's folder can't be written** (C:\Program Files\Common Files\VST3 needs admin rights for that), it says
+  so and opens the unpacked folder, so you can copy `Paragon PR7-D.vst3` in by hand with the DAW closed.
+- **CHECK EVERY DAY** (on at first): when a PR7-D window opens, it checks quietly at most once a day. A newer version
+  only lights the key ("UPDATE READY: x.y.z"); nothing pops up.
+- **After an update:** the next PR7-D window you open says "UPDATED TO x.y.z" once. If the update was left for the DAW
+  but the version didn't change after the DAW was closed and opened again, it says it didn't install and points to
+  `update log.txt` in the Updates folder.
+- **On Windows, a small console window stays open until you close the DAW.** That's the helper waiting; closing that
+  window cancels the update.
+- **The code:** PR7-S's own update code (`Updates.h` / `Updates.cpp`), copied unchanged. On Linux, JUCE now goes
+  through libcurl for HTTPS.
+- **Not checked here:** the swap inside a real DAW on Windows (this machine is Linux, with no DAW). The helper,
+  unpacking, notes and panel are tested. Linux's helper is run for real in the tests.
+
+## 0.95.0
+
+- **UNLINK / RELINK from PR7-S.** A song laid out by PR7-S's composer now shows a LINKED button on the song strip,
+  next to SYNCED TO DAW. While it's lit, PR7-D's song track and PR7-S's track are one: edits on either side go to the
+  other (as before).
+  - **Click it to UNLINK**, for example once you've dragged the song's MIDI onto a studio instrument track. The two are
+    then separate:
+    - Edits, mutes and deletes stay on the side where you make them. PR7-S's changes aren't taken in, and edits here
+      aren't written back.
+    - The song track stops playing along with the DAW, so the kit isn't hit twice (once by the studio's MIDI, once by
+      the song track). Its own PLAY still plays it, so you can audition here.
+    - FOLLOW DAW keeps its setting for when you relink.
+  - **Click it again to RELINK.** It asks which version wins:
+    - **Take PR7-S's Version:** the song PR7-S sent while you were unlinked (the menu says so when it did), otherwise
+      what its file holds now.
+    - **Send This Version To PR7-S:** written to PR7-S's file, as any edit is.
+  - Unlinking and relinking are undo steps. The state is saved with the project, per PR7-D instance.
+- **Not checked here:** PR7-S's side, a separate program. PR7-D stops listening and writing while unlinked. Whether
+  PR7-S picks up the relinked version straight away depends on PR7-S reading its file again.
+
+## 0.94.0
+
+A full optimization pass. Measured with the plugin's window open while a 180 BPM beat played, on each page, at 100%
+and 150% screen scaling, and on three kits' audio (a generated pack shaped like Djent Drums streamed from disk with
+the Crocell Metal mix, the Djent Kit, Room Beat). The sound is bit-for-bit the same as 0.93.1's.
+
+- **The KIT VIEW uses a third of the CPU it did.** The kit picture is drawn at the screen's own size and meant to be
+  copied pixel for pixel. But when the window is scaled to fit the screen (nearly always on a real monitor), the view
+  lands a fraction of a pixel off the screen's grid. The drawing then smoothed (resampled) the whole picture on every
+  redraw, about 30 times a second while drums played. Now it's always a plain copy. The window's thread while a beat
+  plays on the KIT VIEW: 48% -> 16% of a core at 100% scaling, 76% -> 30% at 150%.
+- **The same fix for every other cached drawing** (the window's background, the GROOVES panels, the GRID EDITOR's
+  notes): they had the same smoothing whenever the window was scaled.
+- **THE DRUM MACHINE: the screen's frame drawn once.** Its chrome frame's drop shadow was blurred again every time the
+  screen changed (every step of a running beat). Now only the readout is drawn each time: 24% -> 10% of a core at
+  100%, 35% -> 15% at 150%.
+- **The FX page: the small screens under EDIT drawn once.** Each rack unit's small screen redrew its frame and shadow on
+  every repaint of the unit (its meter ladder, its readout). FX page with a beat playing: 30% -> 18% at 100%, 69% ->
+  28% at 150%.
+- **Opening the window is quicker.** The DRIVE and GLITCH previews on the FX page's insert buses (eight of them) were
+  worked out while the window opened, whether or not anyone looked at them. Now each is worked out the first time it's
+  drawn.
+- **The audio: a little lighter.** The synth drums' metal (hats, cymbals, cowbell, tambourine) and filters, and the
+  EQ's filter step (mixer and FX page EQs), were left as a function call on every sample. They're now built into the
+  loop, with the same arithmetic in the same order. Instructions counted: Room Beat -6%, the Djent Kit -4%, the sample
+  pack -1%. The sample pack's cost is mostly real sound work now: the mixer's compressors (oversampled on the FET
+  character), EQs and the LIMITER.
+- **Not checked here:** a real Windows window. JUCE's Windows drawing (Direct2D) may smooth differently, but the
+  copy-not-resample rule is the same there. The numbers above are from Linux's software renderer.
+
+## 0.93.1
+
+- **A drum that can't load now says where it looked and why.** Under COULDN'T LOAD IT, the DRUM view shows FROM:
+  and the real folder or file it tried. A drum brought from a sample pack used to show only the preset's shorthand,
+  such as `{kit:PAISTE CHINA}/.`.
+  - **A pack folder moved since the import:** it names the folder it was imported from, says it isn't there any more
+    (moved, renamed, or on a drive that isn't connected), and tells you to import it again from where it is now.
+  - **The folder is there but holds nothing for that drum:** it says so, including when only room mics are there
+    (bringing a drum onto another leaves those out).
+- **Each drum keeps its own reasons.** Before, the panel showed whatever the last load across the whole kit
+  reported. A later load of another drum wiped a drum's reason, and you saw COULDN'T LOAD IT with nothing under it.
+- **The drum list says COULDN'T LOAD IT** for such a drum once loading has finished, instead of LOADING... for ever.
+
+## 0.93.0
+
+- **THE GRID EDITOR: the sliders work across blocks too.** With notes chosen in several blocks (SHIFT-click or a
+  lasso over them), QUANTIZE, SWING, RANDOMIZE, VELOCITY, DYNAMICS, RANDOM VELOCITY and SLOPE now change all of them,
+  each in its own block, and each slider you let go of is one undo step.
+  - **DYNAMICS** spreads them around the average loudness of every chosen note, not just the edited block's.
+  - **SLOPE** runs from the first chosen note in the song to the last, so a crescendo can build across several blocks.
+  - **Still on its own block:** SELECT's commands (they choose notes in the block you're editing).
+- **HOLOGRAMS on the KIT VIEW.** A new HOLOGRAMS key on the KIT VIEW's title line (left of the MACHINE tab) shows or
+  hides the glowing 7D holograms on the floor at each side of the kit. PR7-D remembers it, in every project and every
+  PR7-D window. When they're hidden they aren't drawn at all, which also saves the small redraws they made on each
+  kick and as their scanlines moved.
+
 ## 0.92.0
 
 - **THE GRID EDITOR: notes chosen across blocks.** SHIFT-click notes in other blocks, or drag a lasso over several

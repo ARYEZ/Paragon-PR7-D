@@ -380,6 +380,8 @@ namespace song
             xml->setAttribute ("countIn", false);   // (0.45.0; on when it's not there)
         if (studioLink.isNotEmpty())
             xml->setAttribute ("studioLink", studioLink);   // (0.83.0)
+        if (studioUnlinked)
+            xml->setAttribute ("studioUnlinked", true);   // (0.95.0; linked when it's not there)
         for (const auto& b : blocks)
         {
             auto* e = xml->createNewChildElement ("Block");
@@ -427,6 +429,7 @@ namespace song
         s.click = (Click) juce::jlimit (0, 2, xml.getIntAttribute ("click", (int) Click::recording));
         s.countIn = xml.getBoolAttribute ("countIn", true);
         s.studioLink = xml.getStringAttribute ("studioLink");   // (0.83.0)
+        s.studioUnlinked = xml.getBoolAttribute ("studioUnlinked", false);   // (0.95.0)
         for (const auto* e : xml.getChildWithTagNameIterator ("Block"))
         {
             Block b;

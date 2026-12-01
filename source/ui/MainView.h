@@ -13,6 +13,7 @@
 #include "ui/DrumPage.h"
 #include "ui/MachineView.h"
 #include "ui/ProgressBox.h"
+#include "ui/UpdatePanel.h"
 #include "ui/GroovesPage.h"
 #include "ui/MixerPage.h"
 #include "ui/SongTrack.h"
@@ -131,6 +132,7 @@ public:
     MachineView& getMachine() noexcept { return machine; }
     // 0.40.0: a long job's progress (BOUNCE, a kit loading for more than half a second), PR7-S's box over the window.
     ProgressBox& getProgressBox() noexcept { return progressBox; }
+    UpdatePanel& getUpdatePanel() noexcept { return updatePanel; }
     void checkLongJobs (double nowMs);   // the timer's look at them (tests)
     bool isShowingMachine() const noexcept { return machine.isVisible(); }
 
@@ -199,6 +201,7 @@ private:
     bool trackShown = false;
     void applyTrackView();
     void showGroovesAway();
+    UpdatePanel updatePanel;   // CHECK FOR UPDATES' answer, over the window (0.96.0)
     ProgressBox progressBox;   // over everything while a long job runs (0.40.0)
     double loadingSince = -1.0;
     double hoverSince = -1.0;  // a drag over the DRUMS tab since then (-1: none)

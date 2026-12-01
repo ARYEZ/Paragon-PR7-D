@@ -92,6 +92,8 @@ private:
     juce::TextButton openFolder { "OPEN PRESETS FOLDER" };
     // 0.87.0: FINISH, OBSIDIAN or AURORA (Finish.h), the chosen one lit.
     juce::TextButton obsidian { "OBSIDIAN" }, aurora { "AURORA" };
+    juce::TextButton checkUpdates { "CHECK FOR UPDATES" }, autoUpdates { "CHECK EVERY DAY" };
+    void showAutoUpdates();
     void showFinish();
     juce::Rectangle<int> keysArea, rigsArea, finishArea, aboutArea;
     ParamControl mapChoice, channelChoice, namesChoice;
@@ -103,6 +105,13 @@ private:
     void chooseNote (int note);
 
 public:
+    // 0.96.0: CHECK FOR UPDATES in ABOUT (MainView's update panel does the work), and CHECK EVERY DAY (the quiet check
+    // when a window opens). The key is lit, "UPDATE READY: x.y.z", while a newer version is known.
+    std::function<void()> onCheckUpdates;
+    void setUpdateReady (const juce::String& version);   // empty: none
+    juce::TextButton& getCheckUpdatesKey() noexcept { return checkUpdates; }
+    juce::TextButton& getAutoUpdatesKey() noexcept { return autoUpdates; }
+
     NoteMapList& getMapList() noexcept { return mapList; }
     juce::Viewport& getMapView() noexcept { return mapView; }
     MidiInPanel& getMidiInPanel() noexcept { return midiInPanel; }
