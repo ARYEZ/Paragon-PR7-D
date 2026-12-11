@@ -63,17 +63,27 @@ jobs:
         run: |
           # The download now and then comes back as something that isn't the zip (0.65.0's first build: both jobs
           # failed in unzip before pluginval ran): up to 5 tries, each checked as a whole zip, a pause between.
+          # December 2026 (0.97.0): GitHub's Windows image lost unzip from Git Bash (exit 127 before pluginval
+          # ran): unzip where there is one, else Python's zipfile (both images have Python).
+          if command -v unzip > /dev/null; then
+            testzip() { unzip -tq "$1" > /dev/null; }
+            unpack() { unzip -q -o "$1"; }
+          else
+            PY=$(command -v python || command -v python3)
+            testzip() { "$PY" -m zipfile -t "$1" > /dev/null; }
+            unpack() { "$PY" -m zipfile -e "$1" .; }
+          fi
           for try in 1 2 3 4 5; do
             rm -f pluginval.zip
             if curl -sSL --fail --retry 3 --retry-delay 5 -o pluginval.zip \
                  "https://github.com/Tracktion/pluginval/releases/download/${PLUGINVAL_VERSION}/${{ matrix.pluginval_zip }}" \
-               && unzip -tq pluginval.zip > /dev/null; then
+               && testzip pluginval.zip; then
               break
             fi
             echo "pluginval's download wasn't a whole zip (try $try of 5)"
             [ $try -lt 5 ] && sleep 15
           done
-          unzip -q -o pluginval.zip
+          unpack pluginval.zip
           PLUGIN="build/ParagonX1_artefacts/Release/VST3/Paragon PR7-D.vst3"
           RUN="${{ matrix.pluginval_bin }} --strictness-level 10 --validate-in-process --validate"
           if [ "$RUNNER_OS" = "Linux" ]; then
