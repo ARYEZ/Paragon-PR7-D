@@ -381,8 +381,8 @@ class GroovesPage::DropZone final : public juce::Component, public juce::FileDra
 public:
     explicit DropZone (GroovesPage& p) : page (p)
     {
-        setTooltip ("Drop a MIDI file here (or blocks dragged off the MIDI track) to list the grooves whose rhythm is closest "
-                    "to it. After TAP TO FIND or a search by rhythm, the rhythm searched with; the cross clears it.");
+        setTooltip ("Drop a MIDI beat here (or blocks dragged off the MIDI track) to list the grooves closest to it, the kick and "
+                    "snare pattern counting most. Then it shows the beat searched with; the cross clears it.");
     }
     void paint (juce::Graphics& g) override
     {
@@ -394,16 +394,16 @@ public:
         juce::PathStrokeType (1.0f).createDashedStroke (dashed, outline, dashes, 2);
         ParagonColours::setFill (g, hovering ? ParagonColours::accent : ParagonColours::textDim.withAlpha (0.6f), getLocalBounds());
         g.fillPath (dashed);
-        if (! page.tapSearch.has_value())
+        if (! page.similarSearch.has_value())
         {
             g.setFont (juce::FontOptions (11.0f, juce::Font::bold));
-            ParagonColours::setTextFill (g, hovering ? ParagonColours::accent : ParagonColours::textDim.withAlpha (0.6f), ParagonColours::textSpan (g.getCurrentFont(), "MIDI DROP ZONE", (r).toFloat(), juce::Justification::centred));
-            g.drawText ("MIDI DROP ZONE", r, juce::Justification::centred, false);
+            ParagonColours::setTextFill (g, hovering ? ParagonColours::accent : ParagonColours::textDim.withAlpha (0.6f), ParagonColours::textSpan (g.getCurrentFont(), "DROP A MIDI BEAT", (r).toFloat(), juce::Justification::centred));
+            g.drawText ("DROP A MIDI BEAT", r, juce::Justification::centred, false);
             ParagonColours::setFill (g, hovering ? ParagonColours::accent : ParagonColours::textDim.withAlpha (0.6f), getLocalBounds());
             return;
         }
         // The rhythm: a row of dots per drum group.
-        const auto& rhythm = page.tapSearch->rhythm;
+        const auto& rhythm = page.similarSearch->rhythm;
         const auto area = r.reduced (8.0f, 6.0f).withTrimmedRight (14.0f);
         const auto rowH = area.getHeight() / (float) grooves::numLanes;
         for (int lane = 0; lane < grooves::numLanes; ++lane)
@@ -426,8 +426,8 @@ public:
     }
     void mouseUp (const juce::MouseEvent& e) override
     {
-        if (page.tapSearch.has_value() && e.x > getWidth() - 20 && e.y < 20)
-            page.clearTap();
+        if (page.similarSearch.has_value() && e.x > getWidth() - 20 && e.y < 20)
+            page.clearSimilar();
     }
     bool isInterestedInFileDrag (const juce::StringArray& files) override
     {
@@ -564,10 +564,6 @@ GroovesPage::GroovesPage (ParagonX1AudioProcessor& p) : processor (p), library (
         addAndMakeVisible (c);
 
     // FIND SIMILAR and the filter columns.
-    tapButton.setTooltip ("Tap a rhythm (on the pads, your controller or the keyboard) over a two-bar loop, and list the grooves "
-                          "closest to it first.");
-    tapButton.onClick = [this] { openTapPanel(); };
-    addAndMakeVisible (tapButton);
     dropZone = std::make_unique<DropZone> (*this);
     addAndMakeVisible (*dropZone);
     for (int c = 0; c < grooves::numColumns; ++c)
@@ -660,14 +656,7 @@ GroovesPage::GroovesPage (ParagonX1AudioProcessor& p) : processor (p), library (
         addAndMakeVisible (l);
     }
 
-    // TAP TO FIND's panel, and the search's suggestions, over the rest.
-    tapPanel = std::make_unique<TapPanel> (processor);
-    tapPanel->onFind = [this] (const grooves::Rhythm& r, double grid)
-    {
-        tapPanel->close();
-        findByRhythm (r, grid, "your taps");
-    };
-    addChildComponent (*tapPanel);
+    // The search's suggestions, over the rest.
     suggestions = std::make_unique<Suggestions> (*this);
     addChildComponent (*suggestions);
 
@@ -1219,7 +1208,7 @@ void GroovesPage::requery()
     const auto p = library.getPreview();
     const auto scope = library.find (within, search.getText(), favouritesOnly, p.sortOrder, processor.getHostBpm(),
                                      processor.getHostNumerator(), processor.getHostDenominator(), {},
-                                     tapSearch.has_value() ? &*tapSearch : nullptr);
+                                     similarSearch.has_value() ? &*similarSearch : nullptr);
     if (shown != scope.catalogue)
     {
         auto old = std::move (shown);
@@ -1270,7 +1259,7 @@ void GroovesPage::requery()
     }
     sortResults();
     findPlayingRow();
-    table.getHeader().setColumnVisible (matchScore, tapSearch.has_value());
+    table.getHeader().setColumnVisible (matchScore, similarSearch.has_value());
     rebuildChips();
     table.updateContent();
     table.repaint();
@@ -1377,7 +1366,7 @@ void GroovesPage::clearFilters()
     filters = {};
     filterOrder.clear();
     favouritesOnly = false;
-    tapSearch.reset();
+    similarSearch.reset();
     search.setText ({}, juce::dontSendNotification);
     suggestions->setVisible (false);
     browseTo ({}, true);
@@ -1396,8 +1385,8 @@ void GroovesPage::rebuildChips()
     std::vector<Spec> specs;
     if (within != juce::File())
         specs.push_back ({ "FOLDER: " + within.getFileName(), ParagonColours::accent, [this] { browseTo ({}, true); } });
-    if (tapSearch.has_value())
-        specs.push_back ({ "SIMILAR TO: " + tapWhat, ParagonColours::accent, [this] { clearTap(); } });
+    if (similarSearch.has_value())
+        specs.push_back ({ "SIMILAR TO: " + similarWhat, ParagonColours::accent, [this] { clearSimilar(); } });
     if (search.getText().trim().isNotEmpty())
         specs.push_back ({ "SEARCH: " + search.getText().trim(), ParagonColours::accent, [this] { setSearch ({}); } });
     if (favouritesOnly)
@@ -1553,20 +1542,12 @@ void GroovesPage::toPattern (int pattern)
     timerCallback();
 }
 
-void GroovesPage::openTapPanel()
-{
-    processor.stopGroove();   // the loop and its metronome alone
-    const auto perBar = processor.getHostNumerator() * 4.0 / juce::jmax (1, processor.getHostDenominator());
-    tapPanel->open (processor.getHostBpm(), perBar);
-    tapPanel->toFront (false);
-}
-
-void GroovesPage::findByRhythm (const grooves::Rhythm& rhythm, double grid, const juce::String& what)
+void GroovesPage::findByBeat (const grooves::Rhythm& rhythm, const grooves::BeatInfo& info, const juce::String& what)
 {
     if (rhythm.isEmpty())
         return;
-    tapSearch = grooves::Library::TapSearch { rhythm, grid };
-    tapWhat = what;
+    similarSearch = grooves::Library::SimilarSearch { rhythm, info };
+    similarWhat = what;
     headerSort = 0;   // closest first
     table.getHeader().setSortColumnId (0, true);
     requery();
@@ -1578,7 +1559,7 @@ void GroovesPage::findSimilar (int row)
     if (row < 0 || row >= (int) results.size() || results[(size_t) row].entry->rhythm == nullptr)
         return;
     const auto& e = *results[(size_t) row].entry;
-    findByRhythm (grooves::searchRhythm (*e.rhythm), tapPanel->getGrid(), e.name);   // 0.31.0: up to four bars
+    findByBeat (grooves::searchRhythm (*e.rhythm), { e.bpm, e.bpmKnown, e.feel, true }, e.name);   // up to four bars
 }
 
 bool GroovesPage::findLikeFile (const juce::File& file)
@@ -1587,14 +1568,14 @@ bool GroovesPage::findLikeFile (const juce::File& file)
     const auto g = processor.readGroove (file);
     if (! g.has_value())
         return false;
-    findByRhythm (grooves::searchRhythm (grooves::rhythmOf (*g, g->map)), tapPanel->getGrid(),
-                  file.getFileNameWithoutExtension());
+    findByBeat (grooves::searchRhythm (grooves::rhythmOf (*g, g->map)), { g->bpm, g->bpmKnown, g->feel, true },
+                file.getFileNameWithoutExtension());
     return true;
 }
 
-void GroovesPage::clearTap()
+void GroovesPage::clearSimilar()
 {
-    tapSearch.reset();
+    similarSearch.reset();
     requery();
 }
 
@@ -1611,7 +1592,7 @@ void GroovesPage::searchWithTags (int row)
         for (const auto& v : filters.include[(size_t) c])
             filterOrder.push_back ({ (int) c, v });
     }
-    tapSearch.reset();
+    similarSearch.reset();
     favouritesOnly = false;
     search.setText ({}, juce::dontSendNotification);
     browseTo ({}, true);
@@ -2042,7 +2023,7 @@ void GroovesPage::cellClicked (int row, int column, const juce::MouseEvent& e)
         juce::PopupMenu menu;
         menu.addItem (chosenParts == grooves::allParts ? "COPY" : "COPY (THE TICKED PARTS)", [this, row] { copyRowForSong (row); });
         menu.addItem ("SEARCH WITH TAGS (its labels as the filters)", [this, row] { searchWithTags (row); });
-        menu.addItem ("SEARCH WITH TAP TO FIND (its rhythm)", [this, row] { findSimilar (row); });
+        menu.addItem ("FIND SIMILAR (its kick and snare first)", [this, row] { findSimilar (row); });
         menu.addItem ("SHOW IN BROWSER", [this, row] { showInBrowser (row); });
         menu.addItem ("USE WITH SONG CREATOR", onUseWithCreator != nullptr, false, [this, file]
         {
@@ -2177,13 +2158,13 @@ void GroovesPage::paintPanels (juce::Graphics& g)
     for (const auto& c : filterColumns)
         if (c->isVisible())
             filtersArea = filtersArea.isEmpty() ? c->getBounds() : filtersArea.getUnion (c->getBounds());
-    panel (tapButton.getBounds().getUnion (dropZone->getBounds()).withTrimmedTop (-18));
+    panel (dropZone->getBounds().withTrimmedTop (-18));
     panel (filtersArea);
     panel (browserColumns.front()->getBounds().getUnion (browserColumns.back()->getBounds()));   // the whole browser, its empty columns too
     panel (table.getBounds());
     if (partsShown)
         panel (partsList->getBounds().getUnion (layerButtons[0].getBounds()));
-    drawLabel (g, "FIND SIMILAR", tapButton.getBounds().withY (tapButton.getY() - 20).withHeight (16));
+    drawLabel (g, "FIND SIMILAR", dropZone->getBounds().withY (dropZone->getY() - 20).withHeight (16));
     // Lines between the browser's columns.
     g.setColour (ParagonColours::panelEdge);
     for (size_t i = 1; i < browserColumns.size(); ++i)
@@ -2221,8 +2202,6 @@ void GroovesPage::resized()
     auto strip = area.removeFromTop (150).withTrimmedTop (20);
     {
         auto find = strip.removeFromLeft (170).reduced (4, 0);
-        tapButton.setBounds (find.removeFromTop (34));
-        find.removeFromTop (6);
         dropZone->setBounds (find.reduced (0, 2));
         strip.removeFromLeft (14);
     }
@@ -2281,8 +2260,6 @@ void GroovesPage::resized()
     }
     table.setBounds (area.reduced (4));
 
-    // TAP TO FIND's panel over the filters and the list while open.
-    tapPanel->setBounds (table.getBounds().getUnion (tapButton.getBounds()).expanded (4));
     rebuildChips();
 }
 

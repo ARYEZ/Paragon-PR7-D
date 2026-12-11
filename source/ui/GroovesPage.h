@@ -2,7 +2,7 @@
 // does, in our own look and words). From the top:
 // - the header: MENU (folders, which filter and result columns show, the sorting ticks, how grooves are dragged out),
 //   back / forward through where you've browsed, ORIGINAL TEMPO, TEMPO (1/2x to 3/2x), VELOCITY, STOP;
-// - FIND SIMILAR (TAP TO FIND..., and a drop zone for a MIDI file that shows the rhythm searched with) beside the
+// - FIND SIMILAR (a drop zone for a MIDI beat, which then shows the beat searched with; 0.98.0: no tapping) beside the
 //   filter columns (GENRE, PLAY STYLE, TYPE, TIME, POWER HAND, and TEMPO and SECTION when shown): every value with how
 //   many grooves have it, those none here have greyed; click to choose, right-click to exclude; right-click a column's
 //   name to show or hide columns;
@@ -11,8 +11,8 @@
 // - the browser: folders in columns, left to right (the groove packs, USER MIDI and your linked folders; then each
 //   one's folders, two levels to a column), each a filter on the results; a chosen folder's menu (its note map,
 //   leaving it out of searches, adding a folder, opening it, syncing);
-// - the results: favourite, play (the row under the mouse), MATCH (a rhythm search), and the columns chosen, sortable
-//   by clicking a column's name; right-click for COPY, SEARCH WITH TAGS, SEARCH WITH TAP TO FIND, SHOW IN BROWSER,
+// - the results: favourite, play (the row under the mouse), MATCH (FIND SIMILAR), and the columns chosen, sortable
+//   by clicking a column's name; right-click for COPY, SEARCH WITH TAGS, FIND SIMILAR, SHOW IN BROWSER,
 //   USE WITH SONG CREATOR and ours (ADD TO SONG, TO SEQUENCER);
 // - GROOVE PARTS beside them (it folds away), with TO SEQUENCER and LAYER ONTO.
 #pragma once
@@ -22,7 +22,7 @@
 #include "ui/PaintCache.h"
 
 #include "PluginProcessor.h"
-#include "ui/TapPanel.h"
+#include "grooves/Rhythm.h"
 
 class GroovesPage final : public juce::Component,
                           public juce::DragAndDropContainer,
@@ -63,15 +63,13 @@ public:
     bool isFilterColumnShown (grooves::Column c) const noexcept { return shownFilters[(size_t) c]; }
     // INTO THE SEQUENCER (0.5.0): the chosen groove as pattern A-D, as its button does.
     void toPattern (int pattern);
-    // TAP TO FIND (0.6.0): the panel opened; a search with a rhythm (FIND, a MIDI file dropped, a groove's rhythm),
-    // and back to none.
-    void openTapPanel();
-    void findByRhythm (const grooves::Rhythm&, double grid, const juce::String& what);
+    // FIND SIMILAR (0.6.0; 0.98.0: by grooves::matchBeat, kick and snare first, and no more tapping): a beat (a dropped
+    // MIDI file, song blocks, a groove's FIND SIMILAR), and back to none.
+    void findByBeat (const grooves::Rhythm&, const grooves::BeatInfo&, const juce::String& what);
     void findSimilar (int row);
     bool findLikeFile (const juce::File&);
-    void clearTap();
-    bool isTapSearching() const noexcept { return tapSearch.has_value(); }
-    TapPanel& getTapPanel() noexcept { return *tapPanel; }
+    void clearSimilar();
+    bool isFindingSimilar() const noexcept { return similarSearch.has_value(); }
     // GROOVE PARTS (0.7.0).
     void toggleDrumPart (int part);   // -1: ALL
     unsigned getDrumParts() const noexcept { return chosenParts; }
@@ -181,7 +179,6 @@ private:
     juce::Slider velocity { juce::Slider::LinearHorizontal, juce::Slider::TextBoxRight };
 
     // FIND SIMILAR and the filter columns.
-    juce::TextButton tapButton { "TAP TO FIND..." };
     std::unique_ptr<DropZone> dropZone;
     std::array<std::unique_ptr<FilterColumn>, grooves::numColumns> filterColumns;
     std::array<bool, grooves::numColumns> shownFilters {};
@@ -227,10 +224,9 @@ private:
     juce::File partsOf;
     bool partsShown = true;
 
-    // TAP TO FIND.
-    std::unique_ptr<TapPanel> tapPanel;
-    std::optional<grooves::Library::TapSearch> tapSearch;
-    juce::String tapWhat;
+    // FIND SIMILAR.
+    std::optional<grooves::Library::SimilarSearch> similarSearch;
+    juce::String similarWhat;
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);   // a background read finishing after the page went
 
     juce::String message;            // a moment's note in the status line

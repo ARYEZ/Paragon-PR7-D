@@ -33,7 +33,7 @@ namespace grooves
         Feel feel = Feel::straight;
         Part part = Part::beat;      // from the names (worked out when listed)
         std::shared_ptr<const Rhythm> rhythm;   // TAP TO FIND (0.6.0): its rhythm (shared: entries are copied a lot)
-        float match = -1.0f;         // with a tap search: how close, 0 to 1 (else -1)
+        float match = -1.0f;         // with FIND SIMILAR: how close, 0 to 1 (else -1)
         // 0.16.0: what a groove database says of it (none for plain MIDI files), each "Group:Value" ("Genre:Pop/Rock",
         // "Play Style:Double Kick", "Type:Half Time", "Power Hand:Ride Crash"), and its place in the pack's own order
         // (lower first; 0 for most).
@@ -283,18 +283,19 @@ namespace grooves
 
         // THE BROWSER: the grooves in `within` (nothing: everywhere; a folder: its files, and its subfolders' if
         // SUBFOLDERS is on) whose name or folder has every word of `text`, favourites only if asked, sorted.
-        // TAP TO FIND (0.6.0): with `tap`, every groove gets its match to the tapped rhythm on the `grid`, and the list
-        // is sorted by it, closest first (instead of `sort`).
-        struct TapSearch
+        // FIND SIMILAR (0.6.0's TAP TO FIND; 0.98.0: beats only): with `similar`, every groove gets its matchBeat to the
+        // beat searched with (its first bars, tempo and feel), and the list is sorted by it, closest first (instead of
+        // `sort`).
+        struct SimilarSearch
         {
             Rhythm rhythm;
-            double grid = 0.5;
+            BeatInfo info;
         };
         std::vector<Entry> query (const juce::File& within, const juce::String& text, bool favouritesOnly, SortOrder sort,
                                   double songBpm, int songNumerator, int songDenominator, const Filters& filters = {},
-                                  const TapSearch* tap = nullptr) const;
-        // 0.62.0: the same without copying the grooves: which of the catalogue's (by index, in order), and with a tap
-        // search each one's match (else empty).
+                                  const SimilarSearch* similar = nullptr) const;
+        // 0.62.0: the same without copying the grooves: which of the catalogue's (by index, in order), and with a
+        // FIND SIMILAR each one's match (else empty).
         struct Found
         {
             std::shared_ptr<const Catalogue> catalogue;
@@ -303,7 +304,7 @@ namespace grooves
         };
         Found find (const juce::File& within, const juce::String& text, bool favouritesOnly, SortOrder sort,
                     double songBpm, int songNumerator, int songDenominator, const Filters& filters = {},
-                    const TapSearch* tap = nullptr) const;
+                    const SimilarSearch* similar = nullptr) const;
 
         // FAVOURITES.
         bool isFavourite (const juce::File&) const;
@@ -351,10 +352,10 @@ namespace grooves
         std::shared_ptr<const Catalogue> catalogue = std::make_shared<const Catalogue>();
         void publish (std::vector<Entry>&&);   // the new list as the catalogue (made outside the lock)
         std::atomic<int> generation { 0 };
-        // 0.31.0: each groove's match for the last tap search (filters and folders clicked during one ask again).
+        // 0.31.0: each groove's match for the last FIND SIMILAR (filters and folders clicked during one ask again).
         mutable juce::String matchKey;
         mutable std::map<juce::String, float> matchScores;
-        // 0.86.0: the whole catalogue in find's order (no tap search), kept for the catalogue and sort it was made
+        // 0.86.0: the whole catalogue in find's order (no FIND SIMILAR), kept for the catalogue and sort it was made
         // for: a click picks its rows from it instead of sorting them (100,000 grooves: 12 ms a click).
         struct Order
         {

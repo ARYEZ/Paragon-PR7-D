@@ -529,16 +529,8 @@ public:
     // fill the pattern's LENGTH; its other drums, LENGTH and the sequencer's settings left as they are. Undoable.
     GrooveToPattern layerParts (const grooves::Groove&, int folder, unsigned parts, int pattern);
 
-    // TAP TO FIND (0.6.0): a loop of `loopBeats` at `bpm` with a metronome (on MAIN) while tapping; notes played (the
-    // DAW's, the on-screen keyboard's) and the pads' taps recorded where they fall in the loop, by drum group.
-    void startTapping (double bpm, double loopBeats, double beatsPerBar);
-    void stopTapping();
-    bool isTapping() const noexcept { return tapping.load(); }
-    double getTapBeat() const noexcept { return tapPosition.load(); }   // where in the loop now (-1: not tapping)
-    void tapPad (int lane) noexcept;   // a pad clicked: its drum plays and the tap is recorded (at the next block)
-    struct Tap { int lane = 0; double beat = 0.0; };
-    int popTaps (std::vector<Tap>& into);   // the taps recorded since the last call (message thread)
-    static constexpr float metronomeLevel = 0.25f;   // the click's peak (about -12 dBFS): heard over the kit, not loud
+    // The song's CLICK: its peak (about -12 dBFS), heard over the kit, not loud.
+    static constexpr float metronomeLevel = 0.25f;
 
     // THE SONG TRACK (0.8.0): grooves laid out as blocks, played with the DAW's song position (its ppq) while the DAW
     // plays, from PLAY's place while it's stopped. Kept in the project (not in presets); edits are undo steps.
@@ -958,7 +950,7 @@ private:
     double songCountInSpb = 0.0;
     int songCountInBeats = 0;
     // THE CLICK (0.44.0): this block's clicks (their samples from the block's start, accented on a bar line), and the one
-    // sounding (it carries on into the next block). Added to MAIN after everything, as TAP TO FIND's.
+    // sounding (it carries on into the next block). Added to MAIN after everything.
     struct SongClick { int sample = 0; bool accent = false; };
     std::array<SongClick, 64> songClicks {};
     int numSongClicks = 0, songClickAt = -1;
@@ -988,18 +980,6 @@ private:
     double songStartSeconds = 0.0;   // audio thread, with tempo changes: PLAY's start, in seconds from the song's start
     bool songTimed = false;          // ... and whether the clock goes by them
 
-    // TAP TO FIND: the loop's clock (whole samples since it started, as the preview's), the metronome's click, the pads
-    // waiting for the next block (a bit each), and what was tapped on its way to the page.
-    void runTapping (juce::AudioBuffer<float>&, const juce::MidiBuffer&, const synth::drums::KitSettings&) noexcept;
-    std::atomic<bool> tapping { false };
-    std::atomic<double> tapBpm { 120.0 }, tapLoopBeats { 8.0 }, tapBeatsPerBar { 4.0 }, tapPosition { -1.0 };
-    std::atomic<int> tapsWaiting { 0 }, tapRestart { 0 };
-    int tapRestartSeen = 0;
-    juce::int64 tapSamples = 0;
-    int clickAt = -1;          // samples into the click sounding (-1: none)
-    bool clickAccent = false;
-    juce::AbstractFifo tapFifo { 512 };
-    std::array<Tap, 512> tapBuffer {};
     std::array<std::atomic<bool>, ParamIDs::numDrums> pendingPreview {};
     juce::MidiBuffer drumMidi;
     // Reversed synth drums' rendered hits (by slot), what each was made from, and the audio thread's pointers.

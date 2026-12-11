@@ -1,4 +1,5 @@
-// TAP TO FIND (PR7-D 0.6.0): a groove's rhythm by drum group, and how close a tapped rhythm is to a groove's.
+// FIND SIMILAR: a groove's rhythm by drum group (the index's), and how close a beat is to a groove (0.98.0's matchBeat:
+// the kick and snare pattern 90% of it, the owner's weighing).
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
@@ -34,82 +35,9 @@ namespace
     {
         return rhythm ({ { Lane::kick, { 0.0, 2.0, 4.0, 6.0, 6.5 } }, { Lane::snare, { 1.0, 3.0, 5.0, 7.0 } }, { hand, every (0.5, 8.0) } });
     }
-    constexpr double eighth = 0.5;
 }
 
-TEST_CASE ("TAP: the same rhythm matches fully; only the groups tapped count", "[tap]")
-{
-    CHECK_THAT (grooves::match (rock(), rock(), eighth), WithinAbs (1.0, 1e-9));
-    // Kick and snare tapped: the groove's hats don't matter.
-    const auto kickSnare = rhythm ({ { Lane::kick, { 0.0, 2.0, 4.0, 6.0, 6.5 } }, { Lane::snare, { 1.0, 3.0, 5.0, 7.0 } } });
-    CHECK_THAT (grooves::match (kickSnare, rock(), eighth), WithinAbs (1.0, 1e-9));
-}
-
-TEST_CASE ("TAP: closer rhythms score higher", "[tap]")
-{
-    const auto tapped = rhythm ({ { Lane::kick, { 0.0, 2.0, 4.0, 6.0, 6.5 } }, { Lane::snare, { 1.0, 3.0, 5.0, 7.0 } } });
-    // One kick different (no 6.5): close. Kicks on every beat: further. Snare on 1 and 3 instead: far.
-    const auto oneOff = rhythm ({ { Lane::kick, { 0.0, 2.0, 4.0, 6.0 } }, { Lane::snare, { 1.0, 3.0, 5.0, 7.0 } } });
-    const auto fourFloor = rhythm ({ { Lane::kick, every (1.0, 8.0) }, { Lane::snare, { 1.0, 3.0, 5.0, 7.0 } } });
-    const auto swapped = rhythm ({ { Lane::kick, { 1.0, 3.0, 5.0, 7.0 } }, { Lane::snare, { 0.0, 2.0, 4.0, 6.0 } } });
-    const auto a = grooves::match (tapped, oneOff, eighth), b = grooves::match (tapped, fourFloor, eighth), c = grooves::match (tapped, swapped, eighth);
-    INFO ("one off " << a << ", four on the floor " << b << ", swapped " << c);
-    CHECK (a > b);
-    CHECK (b > c);
-    CHECK (a > 0.9);
-    CHECK (c < 0.2);
-}
-
-TEST_CASE ("TAP: QUANTIZE: taps a little off land on the grid", "[tap]")
-{
-    // Tapped late and early by up to a sixteenth's half: on the 1/8 grid, the same.
-    const auto loose = rhythm ({ { Lane::kick, { 0.06, 1.97, 4.1, 5.92, 6.55 } }, { Lane::snare, { 1.08, 2.93, 5.0, 7.1 } } });
-    CHECK_THAT (grooves::match (loose, rock(), eighth), WithinAbs (1.0, 1e-9));
-    // A tap a hair early for beat 1 (at the loop's end) counts on beat 1.
-    const auto early = rhythm ({ { Lane::kick, { 7.95, 2.0, 4.0, 6.0, 6.5 } }, { Lane::snare, { 1.0, 3.0, 5.0, 7.0 } } });
-    CHECK_THAT (grooves::match (early, rock(), eighth), WithinAbs (1.0, 1e-9));
-    // On the 1/16 grid an off-by-a-sixteenth tap is a miss.
-    const auto offSixteenth = rhythm ({ { Lane::kick, { 0.25, 2.0, 4.0, 6.0, 6.5 } }, { Lane::snare, { 1.0, 3.0, 5.0, 7.0 } } });
-    CHECK (grooves::match (offSixteenth, rock(), 0.25) < 1.0);
-}
-
-TEST_CASE ("TAP: HI-HAT and RIDE stand in for each other (the riding hand)", "[tap]")
-{
-    const auto hats = rhythm ({ { Lane::hats, every (0.5, 8.0) } });
-    CHECK_THAT (grooves::match (hats, rock (Lane::ride), eighth), WithinAbs (1.0, 1e-9));
-    const auto ride = rhythm ({ { Lane::ride, every (0.5, 8.0) } });
-    CHECK_THAT (grooves::match (ride, rock (Lane::hats), eighth), WithinAbs (1.0, 1e-9));
-    // A groove with both: each is itself.
-    auto both = rock (Lane::hats);
-    both.beats[(size_t) Lane::ride] = every (1.0, 8.0);
-    CHECK (grooves::match (ride, both, eighth) < 0.8);
-}
-
-TEST_CASE ("TAP: a groove is tried from each of its bars, and loops when shorter", "[tap]")
-{
-    // A 4-bar groove: bars 1-2 just quarter kicks; bars 3-4 the rock beat. The tap finds bars 3-4.
-    auto four = rhythm ({ { Lane::kick, every (1.0, 8.0) } }, 16.0);
-    const auto beat = rock();   // held: a loop over part of a temporary would read it after it's gone
-    for (const auto b : beat.beats[(size_t) Lane::kick]) four.beats[(size_t) Lane::kick].push_back (8.0 + b);
-    for (const auto b : beat.beats[(size_t) Lane::snare]) four.beats[(size_t) Lane::snare].push_back (8.0 + b);
-    std::sort (four.beats[(size_t) Lane::kick].begin(), four.beats[(size_t) Lane::kick].end());
-    const auto kickSnare = rhythm ({ { Lane::kick, { 0.0, 2.0, 4.0, 6.0, 6.5 } }, { Lane::snare, { 1.0, 3.0, 5.0, 7.0 } } });
-    CHECK_THAT (grooves::match (kickSnare, four, eighth), WithinAbs (1.0, 1e-9));
-    // A one-bar groove, looped, against a two-bar tap of the same bar twice.
-    const auto oneBar = rhythm ({ { Lane::kick, { 0.0, 2.0 } }, { Lane::snare, { 1.0, 3.0 } } }, 4.0);
-    const auto twice = rhythm ({ { Lane::kick, { 0.0, 2.0, 4.0, 6.0 } }, { Lane::snare, { 1.0, 3.0, 5.0, 7.0 } } });
-    CHECK_THAT (grooves::match (twice, oneBar, eighth), WithinAbs (1.0, 1e-9));
-}
-
-TEST_CASE ("TAP: nothing tapped, or nothing in the groove: 0", "[tap]")
-{
-    CHECK (grooves::match (Rhythm(), rock(), eighth) == 0.0);
-    CHECK (grooves::match (rock(), Rhythm(), eighth) == 0.0);
-    const auto toms = rhythm ({ { Lane::toms, { 0.0, 1.0 } } });
-    CHECK (grooves::match (toms, rock(), eighth) == 0.0);   // the groove has no toms
-}
-
-TEST_CASE ("TAP: a groove's rhythm through its map, kept as text to the twelfth of a beat", "[tap]")
+TEST_CASE ("RHYTHM: a groove's rhythm through its map, kept as text to the twelfth of a beat", "[similar]")
 {
     grooves::Groove g;
     g.lengthBeats = 8.0;
@@ -139,64 +67,121 @@ namespace
     }
 }
 
-TEST_CASE ("TAP 0.31.0: at 1/8, a groove's sixteenths no longer sit on a knife edge", "[tap]")
+
+//==============================================================================
+// 0.98.0: FIND SIMILAR with a beat.
+namespace
 {
-    // A kick on the "a" of beat 1 (0.75): halfway between two eighths. A tap a hair either side of it must score the same.
-    const auto groove = rhythm ({ { Lane::kick, { 0.0, 0.75, 2.0, 4.0, 4.75, 6.0 } }, { Lane::snare, { 1.0, 3.0, 5.0, 7.0 } } });
-    const auto early = rhythm ({ { Lane::kick, { 0.0, 0.73, 2.0, 4.0, 4.73, 6.0 } } });
-    const auto late = rhythm ({ { Lane::kick, { 0.0, 0.77, 2.0, 4.0, 4.77, 6.0 } } });
-    CHECK_THAT (grooves::match (early, groove, eighth), WithinAbs (grooves::match (late, groove, eighth), 1e-9));
-    CHECK (grooves::match (late, groove, eighth) > 0.6);
+    using grooves::matchBeat;
+
+    // A 2-bar djent-ish beat: a syncopated sixteenth kick, snare on 3 of each bar (half time), eighth hats.
+    Rhythm djent (std::vector<double> kick = { 0.0, 0.75, 1.5, 2.5, 3.25, 4.0, 4.75, 5.5, 6.5, 7.0, 7.25 },
+                  std::vector<double> snare = { 2.0, 6.0 }, Lane hand = Lane::hats, std::vector<double> handBeats = every (0.5, 8.0))
+    {
+        return rhythm ({ { Lane::kick, kick }, { Lane::snare, snare }, { hand, handBeats } });
+    }
 }
 
-TEST_CASE ("TAP 0.31.0: hits not tapped count lightly, ghost notes least", "[tap]")
+TEST_CASE ("FIND SIMILAR 0.98.0: the same beat is 1; nothing in it, or nothing in the groove, 0", "[similar]")
 {
-    // Tapped: the backbeat only. A groove with the backbeat and soft ghost notes between beats is a better answer than
-    // one with loud extra snares, and both are good answers (the tap is a sketch).
-    const auto tapped = rhythm ({ { Lane::snare, { 1.0, 3.0, 5.0, 7.0 } } });
-    std::vector<double> ghosted { 1.0, 1.75, 2.5, 3.0, 3.75, 5.0, 5.75, 6.5, 7.0, 7.75 };
-    std::vector<float> soft { 1.0f, 0.3f, 0.3f, 1.0f, 0.3f, 1.0f, 0.3f, 0.3f, 1.0f, 0.3f };
-    const auto ghosts = withVelocities (rhythm ({ { Lane::snare, ghosted } }), Lane::snare, soft);
-    const auto loud = rhythm ({ { Lane::snare, ghosted } });
-    const auto ghostScore = grooves::match (tapped, ghosts, eighth), loudScore = grooves::match (tapped, loud, eighth);
-    INFO ("ghosts " << ghostScore << ", loud extras " << loudScore);
-    CHECK (ghostScore > loudScore);
-    CHECK (ghostScore > 0.85);        // 2 x 4 / (4 + 4 + 6 x 0.1) = 0.93
-    CHECK (loudScore > 0.7);          // 2 x 4 / (4 + 4 + 6 x 0.25) = 0.84 (0.57 before 0.31.0)
-    CHECK_THAT (grooves::match (tapped, rhythm ({ { Lane::snare, { 1.0, 3.0, 5.0, 7.0 } } }), eighth), WithinAbs (1.0, 1e-9));
+    CHECK_THAT (matchBeat (djent(), djent()), WithinAbs (1.0, 1e-9));
+    CHECK_THAT (matchBeat (rock(), rock()), WithinAbs (1.0, 1e-9));
+    CHECK (matchBeat (Rhythm(), rock()) == 0.0);
+    CHECK (matchBeat (rock(), Rhythm()) == 0.0);
 }
 
-TEST_CASE ("TAP 0.31.0: taps all a little late (the interface's latency) still match", "[tap]")
+TEST_CASE ("FIND SIMILAR 0.98.0: the kick and snare pattern is 90% of the match", "[similar]")
 {
-    // At 200 BPM, 39 ms late is 0.13 of a beat: on 1/16 every tap rounds into the next sixteenth. With the allowance
-    // (40 ms) they're found; without it, not.
-    auto late = rhythm ({ { Lane::kick, { 0.13, 2.13, 4.13, 6.13 } }, { Lane::snare, { 1.13, 3.13, 5.13, 7.13 } } });
-    const auto groove = rhythm ({ { Lane::kick, { 0.0, 2.0, 4.0, 6.0 } }, { Lane::snare, { 1.0, 3.0, 5.0, 7.0 } } });
-    const auto without = grooves::match (late, groove, 0.25);
-    late.slackBeats = grooves::tapSlackBeats (200.0);
-    CHECK_THAT (late.slackBeats, WithinAbs (0.04 * 200.0 / 60.0, 1e-9));
-    const auto with = grooves::match (late, groove, 0.25);
-    INFO ("without " << without << ", with " << with);
-    CHECK_THAT (with, WithinAbs (1.0, 1e-9));
-    CHECK (without < 0.1);
-    // Early taps aren't moved later: the allowance is for lateness only.
-    auto early = rhythm ({ { Lane::kick, { 7.87, 1.87, 3.87, 5.87 } } });
-    early.slackBeats = grooves::tapSlackBeats (200.0);
-    CHECK (grooves::match (early, rhythm ({ { Lane::kick, { 0.0, 2.0, 4.0, 6.0 } } }), 0.25) < 0.1);
+    const auto beat = djent();
+    // The same kick and snare, the riding hand on a ride in quarters with a crash and a tom fill: still near the top.
+    const auto sameFeet = rhythm ({ { Lane::kick, beat.beats[(size_t) Lane::kick] }, { Lane::snare, beat.beats[(size_t) Lane::snare] },
+                                    { Lane::ride, every (1.0, 8.0) }, { Lane::crash, { 0.0 } }, { Lane::toms, { 7.0, 7.25, 7.5, 7.75 } } });
+    // The very same hats, but a four-on-the-floor kick under the same snare.
+    const auto sameHats = djent ({ 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0 });
+    // The same hats, the kick and snare of a rock beat.
+    const auto rockFeet = djent ({ 0.0, 2.0, 4.0, 6.0 }, { 1.0, 3.0, 5.0, 7.0 });
+    const auto a = matchBeat (beat, sameFeet), b = matchBeat (beat, sameHats), c = matchBeat (beat, rockFeet);
+    CHECK (a >= 0.9);
+    CHECK (a > b + 0.25);
+    CHECK (b > c);
+    CHECK (b < 0.75);
+    CHECK (c < 0.45);   // (half time, its snare on 3 and kick on 1 line up with the beat's: x 0.85)
+    // Hats alone can't lift a groove over one with the right kick and snare: at most 10%.
+    CHECK_THAT (matchBeat (beat, rhythm ({ { Lane::hats, every (0.5, 8.0) } })), WithinAbs (grooves::handWeight + grooves::otherWeight, 1e-9));
 }
 
-TEST_CASE ("TAP 0.31.0: the clap is a snare; another bar length counts less; velocities kept", "[tap]")
+TEST_CASE ("FIND SIMILAR 0.98.0: notes must be where the beat has them (a sixteenth away is another pattern)", "[similar]")
+{
+    const auto beat = djent();
+    // Played a little loose (10 ms at 120 BPM: a fiftieth of a beat): still the same beat.
+    auto loose = beat;
+    for (auto& k : loose.beats[(size_t) Lane::kick])
+        k += 0.02;
+    CHECK (matchBeat (beat, loose) > 0.95);
+    // Two of its eleven kicks a sixteenth later: clearly less (the old tapping rules called it the same).
+    auto moved = beat;
+    moved.beats[(size_t) Lane::kick][1] = 1.0;
+    moved.beats[(size_t) Lane::kick][6] = 5.0;
+    const auto m = matchBeat (beat, moved);
+    CHECK (m < 0.9);
+    CHECK (m > 0.7);
+}
+
+TEST_CASE ("FIND SIMILAR 0.98.0: a groove's extra kicks and snares count against it; ghost notes less", "[similar]")
+{
+    const auto beat = rock();
+    auto busier = beat;
+    busier.beats[(size_t) Lane::kick] = { 0.0, 0.75, 2.0, 2.75, 4.0, 4.75, 6.0, 6.5, 6.75 };
+    CHECK (matchBeat (beat, busier) < 0.85);
+    // The same extra snares, ghosted (under 55% of the loudest) or as loud: the ghosts cost less.
+    const std::vector<double> snares { 1.0, 1.75, 3.0, 3.75, 5.0, 5.75, 7.0, 7.75 };
+    auto ghosts = withVelocities (rhythm ({ { Lane::kick, beat.beats[(size_t) Lane::kick] }, { Lane::snare, snares },
+                                            { Lane::hats, every (0.5, 8.0) } }),
+                                  Lane::snare, { 1.0f, 0.3f, 1.0f, 0.3f, 1.0f, 0.3f, 1.0f, 0.3f });
+    auto loud = rhythm ({ { Lane::kick, beat.beats[(size_t) Lane::kick] }, { Lane::snare, snares }, { Lane::hats, every (0.5, 8.0) } });
+    CHECK (matchBeat (beat, ghosts) > matchBeat (beat, loud) + 0.05);
+}
+
+TEST_CASE ("FIND SIMILAR 0.98.0: a groove's every bar tried; hi-hat and ride the same hand", "[similar]")
+{
+    // The beat is the second bar of a two-bar groove whose first bar is something else.
+    const auto beat = rhythm ({ { Lane::kick, { 0.0, 0.5, 2.0 } }, { Lane::snare, { 1.0, 3.0 } } }, 4.0);
+    const auto groove = rhythm ({ { Lane::kick, { 0.0, 1.0, 2.0, 3.0, 4.0, 4.5, 6.0 } }, { Lane::snare, { 0.5, 2.5, 5.0, 7.0 } } });
+    CHECK_THAT (matchBeat (beat, groove), WithinAbs (1.0, 1e-9));
+    // A one-bar groove loops under a two-bar beat.
+    const auto oneBar = rhythm ({ { Lane::kick, { 0.0, 2.0 } }, { Lane::snare, { 1.0, 3.0 } } }, 4.0);
+    CHECK_THAT (matchBeat (rhythm ({ { Lane::kick, { 0.0, 2.0, 4.0, 6.0 } }, { Lane::snare, { 1.0, 3.0, 5.0, 7.0 } } }), oneBar),
+                WithinAbs (1.0, 1e-9));
+    CHECK_THAT (matchBeat (rock (Lane::hats), rock (Lane::ride)), WithinAbs (1.0, 1e-9));
+}
+
+TEST_CASE ("FIND SIMILAR 0.98.0: half and double time; another bar length, feel or tempo counts less", "[similar]")
+{
+    // A half-time beat at 180 (snare on 3) and the same groove written at 90 (snare on 2 and 4, in half as many beats).
+    const auto beat = rhythm ({ { Lane::kick, { 0.0, 4.0 } }, { Lane::snare, { 2.0, 6.0 } } });
+    const auto written = rhythm ({ { Lane::kick, { 0.0, 2.0 } }, { Lane::snare, { 1.0, 3.0 } } }, 4.0);
+    grooves::BeatInfo fast { 180.0, true }, slow { 90.0, true };
+    CHECK_THAT (matchBeat (beat, written, fast, slow), WithinAbs (0.85, 1e-9));
+    CHECK (matchBeat (beat, written, fast, slow) > matchBeat (beat, rhythm ({ { Lane::kick, { 0.0, 1.0, 2.0, 3.0 } },
+                                                                             { Lane::snare, { 1.0, 3.0 } } }, 4.0), fast, slow));
+    // The same notes in 3/4: 3/4 as much.
+    const auto four = rhythm ({ { Lane::kick, { 0.0, 3.0 } }, { Lane::snare, { 1.5 } } }, 6.0, 4.0);
+    const auto three = rhythm ({ { Lane::kick, { 0.0, 3.0 } }, { Lane::snare, { 1.5 } } }, 6.0, 3.0);
+    CHECK_THAT (matchBeat (four, three), WithinAbs (0.75, 1e-9));
+    // Another feel: x 0.9. Tempos an octave apart: x 0.9; closer, less taken off.
+    grooves::BeatInfo straight { 120.0, true, grooves::Feel::straight, true }, swung { 120.0, true, grooves::Feel::swung, true };
+    CHECK_THAT (matchBeat (rock(), rock(), straight, swung), WithinAbs (0.9, 1e-9));
+    CHECK_THAT (matchBeat (rock(), rock(), { 200.0, true }, { 100.0, true }), WithinAbs (0.9, 1e-9));
+    const auto near = matchBeat (rock(), rock(), { 130.0, true }, { 120.0, true });
+    CHECK (near < 1.0);
+    CHECK (near > 0.98);
+}
+
+TEST_CASE ("RHYTHM 0.31.0: the clap is a snare; velocities kept; up to four bars searched with", "[similar]")
 {
     using namespace synth::drums::notemap;
     CHECK (grooves::laneOf (CLP) == (int) Lane::snare);
     CHECK (grooves::laneOf (PH) == -1);   // the pedal hat is a foot, not the riding hand
-
-    // The same hits in 3/4: 3/4 as much (a 4/4 groove with them first).
-    const auto tapped = rhythm ({ { Lane::kick, { 0.0, 2.0, 4.0, 6.0 } } });
-    const auto fourFour = rhythm ({ { Lane::kick, { 0.0, 2.0, 4.0, 6.0 } } });
-    const auto threeFour = rhythm ({ { Lane::kick, { 0.0, 2.0, 4.0, 6.0 } } }, 6.0, 3.0);
-    CHECK_THAT (grooves::match (tapped, fourFour, eighth), WithinAbs (1.0, 1e-9));
-    CHECK (grooves::match (tapped, threeFour, eighth) <= 0.75 + 1e-9);
 
     // The index keeps velocities (softer than full only), and reads an index from before 0.31.0 as all full.
     auto r = withVelocities (rhythm ({ { Lane::snare, { 1.0, 1.75, 3.0 } } }), Lane::snare, { 1.0f, 0.25f, 0.8f });

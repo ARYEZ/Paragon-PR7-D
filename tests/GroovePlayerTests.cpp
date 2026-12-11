@@ -641,74 +641,7 @@ TEST_CASE ("GROOVES page 0.5: the filter columns list what the grooves have; cho
     CHECK (t.p.getModMatrix().drumPatterns[3].notes.size() == 3);
 }
 
-TEST_CASE ("TAP TO FIND: the metronome clicks on each beat while tapping (higher on the bar), and not after", "[tap][groove-player]")
-{
-    Plugin t;
-    t.p.startTapping (120.0, 8.0, 4.0);
-    const auto out = t.play (2.2);
-    const auto o = onsets (out);
-    // Beats every 24000 samples at 120. (The click is a sine from zero, so it doesn't pop: its first sound is the
-    // sample after the beat's.)
-    REQUIRE (o.size() >= 5);
-    CHECK (std::vector<int> (o.begin(), o.begin() + 5) == std::vector<int> { 1, 24001, 48001, 72001, 96001 });
-    CHECK_THAT (peak (out), WithinAbs (ParagonX1AudioProcessor::metronomeLevel, 0.03));
-    // The bar's first click higher: count its rises in its first 5 ms against the next beat's.
-    const auto rises = [&out] (int from)
-    {
-        auto n = 0;
-        for (int i = from + 1; i < from + 240; ++i)
-            n += out[(size_t) i - 1] < 0.0f && out[(size_t) i] >= 0.0f;
-        return n;
-    };
-    CHECK (rises (0) > rises (24000));
-    CHECK (rises (96000) > rises (72000));   // bar 2's first
-    t.p.stopTapping();
-    CHECK (peak (t.play (1.0)) < 1.0e-6f);
-    CHECK (t.p.getTapBeat() < 0.0);
-}
-
-TEST_CASE ("TAP TO FIND: notes played are taps where they fall in the loop, by drum group; the pads' too", "[tap][groove-player]")
-{
-    Plugin t;
-    t.p.startTapping (120.0, 8.0, 4.0);
-    juce::AudioBuffer<float> buffer (2, blockSize);
-    // Blocks of 256: a kick note (36) at 30000 samples (1.25 beats), a hat (42 under ROOT: F#2, the closed hat) at
-    // 200000 (8.33 beats: round the 8-beat loop to 0.33).
-    const std::pair<int, int> notes[] = { { 30000, 36 }, { 200000, 42 } };
-    for (int start = 0; start < 210000; start += blockSize)
-    {
-        juce::MidiBuffer midi;
-        for (const auto& [at, note] : notes)
-            if (at >= start && at < start + blockSize)
-                midi.addEvent (juce::MidiMessage::noteOn (10, note, (juce::uint8) 100), at - start);
-        buffer.clear();
-        t.p.processBlock (buffer, midi);
-    }
-    std::vector<ParagonX1AudioProcessor::Tap> taps;
-    REQUIRE (t.p.popTaps (taps) == 2);
-    CHECK (taps[0].lane == (int) grooves::Lane::kick);
-    CHECK_THAT (taps[0].beat, WithinAbs (1.25, 1e-9));
-    CHECK (taps[1].lane == (int) grooves::Lane::hats);
-    CHECK_THAT (taps[1].beat, WithinAbs (200000.0 / 24000.0 - 8.0, 1e-9));
-
-    // A pad: recorded at the next block's start, its drum played.
-    t.p.tapPad ((int) grooves::Lane::snare);
-    buffer.clear();
-    juce::MidiBuffer none;
-    t.p.processBlock (buffer, none);
-    taps.clear();
-    REQUIRE (t.p.popTaps (taps) == 1);
-    CHECK (taps[0].lane == (int) grooves::Lane::snare);
-    CHECK (t.p.getDrumKit().isSounding (SD));
-    // Not tapping: nothing recorded.
-    t.p.stopTapping();
-    t.p.tapPad (0);
-    t.p.processBlock (buffer, none);
-    taps.clear();
-    CHECK (t.p.popTaps (taps) == 0);
-}
-
-TEST_CASE ("TAP TO FIND in the library: grooves sorted by how close they are to the tap", "[tap][grooves]")
+TEST_CASE ("FIND SIMILAR in the library: grooves sorted by how close they are to the beat", "[similar][grooves]")
 {
     Plugin t;
     const auto pack = t.folder.getChildFile ("Pack");
@@ -736,8 +669,7 @@ TEST_CASE ("TAP TO FIND in the library: grooves sorted by how close they are to 
     auto& library = t.p.getGrooveLibrary();
     REQUIRE (library.addFolder (pack));
     library.scanNow();
-    grooves::Library::TapSearch tap;
-    tap.grid = 0.5;
+    grooves::Library::SimilarSearch tap;
     tap.rhythm.lengthBeats = 8.0;
     tap.rhythm.beats[(size_t) grooves::Lane::kick] = { 0.0, 1.5, 4.0, 5.5 };
     tap.rhythm.beats[(size_t) grooves::Lane::snare] = { 1.0, 3.0, 5.0, 7.0 };
@@ -969,7 +901,7 @@ TEST_CASE ("GROOVES 0.70.1: files that aren't grooves are remembered, so opening
     CHECK (library.getNumEntries() == 5);
 }
 
-TEST_CASE ("TAP TO FIND page: open taps with a loop; FIND sorts by MATCH; FIND SIMILAR; a MIDI file dropped; CLEAR TAP", "[tap][groove-player][ui]")
+TEST_CASE ("FIND SIMILAR page: a beat dropped sorts by MATCH; a groove's FIND SIMILAR; a MIDI file dropped anywhere; clearing", "[similar][groove-player][ui]")
 {
     Plugin t;
     const auto pack = t.folder.getChildFile ("Pack");
@@ -1000,25 +932,15 @@ TEST_CASE ("TAP TO FIND page: open taps with a loop; FIND sorts by MATCH; FIND S
     REQUIRE (page.getResults().size() == 3);
     CHECK (page.getResults()[0].match < 0.0f);   // no search: no MATCH
 
-    page.openTapPanel();
-    CHECK (t.p.isTapping());
-    CHECK (page.getTapPanel().isVisible());
-    auto& panel = page.getTapPanel();
-    for (const auto b : { -0.04, 1.5, 4.0, 5.5 }) panel.addTap ((int) grooves::Lane::kick, b);   // beat 1 a hair early
-    CHECK_THAT (panel.getRhythm().beats[(size_t) grooves::Lane::kick].back(), WithinAbs (7.96, 1e-9));
-    // 0.31.0: the same drum in the same place again (the next time round) replaces the first: still four kicks, the
-    // later one kept; and the taps may all be 40 ms late (the interface's latency).
-    panel.addTap ((int) grooves::Lane::kick, 1.55);
-    REQUIRE (panel.getRhythm().beats[(size_t) grooves::Lane::kick].size() == 4);
-    CHECK_THAT (panel.getRhythm().beats[(size_t) grooves::Lane::kick].front(), WithinAbs (1.55, 1e-9));   // (in time order)
-    CHECK (panel.getRhythm().slackBeats > 0.0);
-    for (const auto b : { 1.0, 3.0, 5.0, 7.0 }) panel.addTap ((int) grooves::Lane::snare, b);
-    panel.getFindButton().onClick();   // as clicking FIND
-    CHECK_FALSE (t.p.isTapping());   // FIND closes it
-    REQUIRE (page.isTapSearching());
+    // A beat dropped on FIND SIMILAR's box: the push beat first, fully.
+    const auto push = t.folder.getChildFile ("Elsewhere/push.mid");
+    write (push, { { 0, 36 }, { 1.5, 36 }, { 1, 38 }, { 3, 38 }, { 4, 36 }, { 5.5, 36 }, { 5, 38 }, { 7, 38 } });
+    REQUIRE (page.findLikeFile (push));
+    REQUIRE (page.isFindingSimilar());
     REQUIRE (page.getResults().size() == 3);
     CHECK (page.getResults()[0].name == "B Push");
     CHECK_THAT (page.getResults()[0].match, WithinAbs (1.0, 1e-6));
+    CHECK (page.getResults()[1].match < 0.9f);
 
     // FIND SIMILAR on the rock beat: it first.
     const auto listed = page.getResults();
@@ -1035,20 +957,16 @@ TEST_CASE ("TAP TO FIND page: open taps with a loop; FIND sorts by MATCH; FIND S
     // (not on USER MIDI) searches with its rhythm, as through FIND SIMILAR's drop box.
     CHECK_FALSE (page.isInterestedInFileDrag ({ t.folder.getChildFile ("x.wav").getFullPathName() }));
     page.filesDropped ({ dropped.getFullPathName() }, page.getWidth() / 2, page.getHeight() - 40);
-    REQUIRE (page.isTapSearching());
+    REQUIRE (page.isFindingSimilar());
     CHECK (page.getResults()[0].name == "C Half");
-    page.clearTap();
+    page.clearSimilar();
     REQUIRE (page.findLikeFile (dropped));   // FIND SIMILAR's drop box
     CHECK (page.getResults()[0].name == "C Half");
 
-    page.clearTap();
-    CHECK_FALSE (page.isTapSearching());
+    page.clearSimilar();
+    CHECK_FALSE (page.isFindingSimilar());
     CHECK (page.getResults()[0].name == "A Rock");   // by name again
     CHECK (page.getResults()[0].match < 0.0f);
-
-    // Closing the window while tapping stops the loop.
-    page.openTapPanel();
-    CHECK (t.p.isTapping());
 }
 
 TEST_CASE ("GROOVE PARTS: every drum in a part; the preview plays only the parts chosen", "[parts][groove-player]")
@@ -1250,7 +1168,7 @@ TEST_CASE ("GROOVES 0.64.0: blocks dragged off the MIDI track onto FIND SIMILAR'
     REQUIRE (zone != nullptr);
     CHECK_FALSE (zone->isInterestedInDragSource ({ "groove:0", nullptr, {} }));
     zone->itemDropped ({ "songblocks:0", nullptr, {} });
-    REQUIRE (page.isTapSearching());
+    REQUIRE (page.isFindingSimilar());
     CHECK (page.getResults()[0].name == "Four On The Floor");
 
     // Out of the plugin (onto a DAW track): the blocks' MIDI as a file.

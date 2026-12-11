@@ -1,6 +1,6 @@
-// TAP TO FIND (PR7-D 0.6.0, plan stage d part 3): a groove's rhythm, drum group by drum group, and how close one rhythm
-// is to another. Our own design, inspired by the tap-a-rhythm search of commercial drum software: the player taps a
-// rhythm over a loop (or drops a MIDI file, or picks a groove), and every groove gets a match from 0 to 1.
+// FIND SIMILAR: a groove's rhythm, drum group by drum group (kept in the index), and how close one beat is to another.
+// Our own design (PR7-D 0.6.0's TAP TO FIND, plan stage d part 3; tapping removed in 0.98.0, the owner's choice: a MIDI
+// beat is dropped, or a groove picked, and every groove gets a match from 0 to 1).
 #pragma once
 
 #include "Groove.h"
@@ -9,22 +9,19 @@
 
 namespace grooves
 {
-    // The drum groups tapped and compared (the pads). Others (pedal hat, clap, percussion) aren't compared.
+    // The drum groups compared. Others (pedal hat, clap, percussion) aren't compared.
     enum class Lane { kick, snare, hats, ride, toms, crash };
     inline constexpr int numLanes = 6;
     inline const juce::StringArray laneNames { "KICK", "SNARE", "HI-HAT", "RIDE", "TOMS", "CRASH" };
     int laneOf (int slot) noexcept;       // the kit's slot's group, or -1
-    int slotOfLane (int lane) noexcept;   // the drum a pad plays: kick, snare, closed hat, ride, mid tom, cymbal
 
     // Where each group's hits are, in beats from the start; the rhythm loops every lengthBeats.
     struct Rhythm
     {
         double lengthBeats = 8.0, beatsPerBar = 4.0;
         std::array<std::vector<double>, numLanes> beats;   // each in time order
-        // 0.31.0: each hit's velocity (0 to 1), beside `beats`; empty: all full (an index from before 0.31.0, taps).
+        // 0.31.0: each hit's velocity (0 to 1), beside `beats`; empty: all full (an index from before 0.31.0).
         std::array<std::vector<float>, numLanes> velocities;
-        // 0.31.0, a query only (not kept): how far its hits may all be late (taps: the interface's latency), in beats.
-        double slackBeats = 0.0;
 
         float velocityOf (int lane, size_t hit) const noexcept
         {
@@ -55,25 +52,34 @@ namespace grooves
 
     // A groove's rhythm through `layout` (which drum each note is), its first maxBeats.
     Rhythm rhythmOf (const Groove&, const synth::drums::notemap::Map& layout);
-    // The first `lengthBeats` of a groove as a tap: a MIDI file dropped, a groove to find more like.
+    // The first `lengthBeats` of a groove: a MIDI file dropped, a groove to find more like.
     Rhythm firstBars (const Rhythm&, double lengthBeats);
     // What a dropped file or a groove searches with (0.31.0): its first four bars (all of it when shorter).
     inline constexpr int searchBars = 4;
     Rhythm searchRhythm (const Rhythm&);
-    // Taps' latency allowance: 40 ms at `bpm`, in beats.
-    inline double tapSlackBeats (double bpm) noexcept { return 0.040 * bpm / 60.0; }
-
-    // How close `groove` is to the tapped `query`, 0 to 1 (0.31.0, measured on two real groove packs):
-    // - hits are compared where they were played: a groove's hit within half a `gridBeats` step (QUANTIZE) of a tapped
-    //   one counts as found, the nearest pairs first, one to one (before 0.31.0 both were rounded into grid cells: a
-    //   sixteenth sat on the edge between two eighths);
-    // - only the groups tapped count, each by how many hits it has; a group scores 2 x found / (tapped + found + the
-    //   groove's other hits x 1/4, its ghost notes (under 55% of the group's loudest) x 1/10): taps are a sketch;
-    // - HI-HAT and RIDE stand in for each other when the groove has only one of them there;
-    // - the groove (looped) is tried from each of its bars, the best kept; the query's `slackBeats` lets all its hits
-    //   be up to that much late (tried in five steps);
-    // - a groove with a different bar length (3/4 against 4/4) counts 3/4 as much.
-    double match (const Rhythm& query, const Rhythm& groove, double gridBeats);
+    // FIND SIMILAR with a beat (0.98.0: a MIDI file dropped, song blocks dragged in, a groove's "find similar"): exact
+    // notes, not a sketch, so their own rules (until 0.98.0 they went through TAP TO FIND's rules, made for rough taps: grooves that had little to do with it came first).
+    // Our design, weighed as the owner asked: the kick and snare pattern is 90% of the match.
+    // - Notes are the same only within `beatTolerance` (a 24th of a beat: a sixteenth away is another pattern), the
+    //   nearest pairs first, one to one; fully within half of it (a player's looseness), then less, to half at the edge.
+    // - Each part scores 2 x matched / (the beat's notes + the groove's): notes either side has and the other doesn't
+    //   count against it alike. Ghost notes (under 55% of their drum's loudest) weigh 0.35 of a note.
+    // - KICK and SNARE together 90%, the riding hand (hi-hat and ride as one) 7%, toms and crashes 3%; a part neither
+    //   has agrees fully.
+    // - The groove (looped) is tried from each of its bars, and also at half and double time (x 0.85: the same time
+    //   first); another bar length x 0.75; another feel (straight / swung, both known) x 0.9; tempi apart by an octave
+    //   or more x 0.9 (less apart, less).
+    struct BeatInfo
+    {
+        double bpm = 0.0;
+        bool bpmKnown = false;
+        Feel feel = Feel::straight;
+        bool feelKnown = false;
+    };
+    inline constexpr double beatTolerance = 1.0 / 24.0;
+    inline constexpr double kickSnareWeight = 0.9, handWeight = 0.07, otherWeight = 0.03;
+    double matchBeat (const Rhythm& query, const Rhythm& groove, const BeatInfo& queryInfo = {},
+                      const BeatInfo& grooveInfo = {});
 
     // QUANTIZE's grids.
     inline const juce::StringArray quantizeNames { "1/4", "1/8", "1/16", "1/8 Triplet", "1/16 Triplet" };

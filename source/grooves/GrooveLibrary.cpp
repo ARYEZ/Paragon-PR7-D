@@ -1,4 +1,6 @@
 #include "GrooveLibrary.h"
+
+#include <thread>
 #include "grooves/GrooveDatabase.h"
 
 #include <map>
@@ -1217,9 +1219,9 @@ namespace grooves
 
     std::vector<Entry> Library::query (const juce::File& within, const juce::String& text, bool favouritesOnly, SortOrder sort,
                                        double songBpm, int songNumerator, int songDenominator, const Filters& filters,
-                                       const TapSearch* tap) const
+                                       const SimilarSearch* similar) const
     {
-        const auto found = find (within, text, favouritesOnly, sort, songBpm, songNumerator, songDenominator, filters, tap);
+        const auto found = find (within, text, favouritesOnly, sort, songBpm, songNumerator, songDenominator, filters, similar);
         std::vector<Entry> result;
         result.reserve (found.rows.size());
         for (size_t k = 0; k < found.rows.size(); ++k)
@@ -1301,7 +1303,7 @@ namespace grooves
 
     Library::Found Library::find (const juce::File& within, const juce::String& text, bool favouritesOnly, SortOrder sort,
                                   double songBpm, int songNumerator, int songDenominator, const Filters& filters,
-                                  const TapSearch* tap) const
+                                  const SimilarSearch* similar) const
     {
         juce::StringArray wordList;
         wordList.addTokens (text.toLowerCase(), " ", "\"");
@@ -1349,7 +1351,7 @@ namespace grooves
                 return c < 0;
             return a.name.compareNatural (b.name) < 0;
         };
-        if (tap != nullptr)
+        if (similar != nullptr)
         {
             for (size_t i = 0; i < all.entries.size(); ++i)
                 if (passes (i))
@@ -1358,22 +1360,49 @@ namespace grooves
             std::vector<float> score (all.entries.size(), 0.0f);
             {
                 std::lock_guard<std::mutex> guard (lock);
-                const auto key = tap->rhythm.encode() + "#" + juce::String (tap->rhythm.slackBeats, 6) + "#" + juce::String (tap->grid, 6);
+                const auto key = similar->rhythm.encode() + "#" + juce::String (similar->info.bpmKnown ? similar->info.bpm : -1.0, 3)
+                               + "#" + juce::String (similar->info.feelKnown ? (int) similar->info.feel : -1);
                 if (key != matchKey)
                 {
                     matchKey = key;
                     matchScores.clear();
                 }
+                // 0.98.0: the grooves not scored yet, across the computer's cores (100,000 at ~30 us each).
+                std::vector<int> toScore;
                 for (const auto r : out.rows)
                 {
-                    const auto& e = all.entries[(size_t) r];
-                    const auto& path = all.paths[(size_t) r];
-                    if (const auto known = matchScores.find (path); known != matchScores.end())
+                    if (const auto known = matchScores.find (all.paths[(size_t) r]); known != matchScores.end())
                         score[(size_t) r] = known->second;
                     else
-                        score[(size_t) r] = matchScores[path] = e.rhythm == nullptr ? 0.0f
-                            : (float) match (tap->rhythm, *e.rhythm, tap->grid);
+                        toScore.push_back (r);
                 }
+                const auto scoreOf = [&] (int r)
+                {
+                    const auto& e = all.entries[(size_t) r];
+                    return e.rhythm == nullptr ? 0.0f
+                                               : (float) matchBeat (similar->rhythm, *e.rhythm, similar->info,
+                                                                    BeatInfo { e.bpm, e.bpmKnown, e.feel, true });
+                };
+                const auto threads = toScore.size() < 2000 ? 1u : juce::jlimit (1u, 16u, std::thread::hardware_concurrency());
+                if (threads <= 1)
+                {
+                    for (const auto r : toScore)
+                        score[(size_t) r] = scoreOf (r);
+                }
+                else
+                {
+                    std::vector<std::thread> workers;
+                    for (unsigned k = 0; k < threads; ++k)
+                        workers.emplace_back ([&, k]
+                        {
+                            for (auto i = (size_t) k; i < toScore.size(); i += threads)
+                                score[(size_t) toScore[i]] = scoreOf (toScore[i]);
+                        });
+                    for (auto& t : workers)
+                        t.join();
+                }
+                for (const auto r : toScore)
+                    matchScores[all.paths[(size_t) r]] = score[(size_t) r];
             }
             std::stable_sort (out.rows.begin(), out.rows.end(), [&] (int ra, int rb)
             {

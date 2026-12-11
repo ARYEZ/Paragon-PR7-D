@@ -2,6 +2,31 @@
 
 Each version's notes appear on its GitHub Release page.
 
+## 0.98.0
+
+**FIND SIMILAR rebuilt: the kick and snare pattern decides the match.** You drop a MIDI beat on the box (or drag blocks off the MIDI track onto it, or right-click a groove > FIND SIMILAR) and the list sorts by MATCH. Until now it often put grooves at the top that had little to do with your beat.
+
+What was wrong: a dropped beat went through TAP TO FIND's rules, which were made for rough taps by hand.
+- A note counted as "the same" up to a sixteenth away, so a kick on 1 also matched kicks on the "e" and the "&". With busy sixteenth kick patterns nearly every groove looked alike.
+- A groove's extra notes hardly counted against it.
+- Every drum counted by how many notes it had, so eighth or sixteenth hats outweighed the kick and snare.
+- Tempo and feel weren't compared.
+
+What it does now (our own design, weighed as you asked):
+- **The kick and snare pattern is 90% of the match.** The riding hand (hi-hat and ride as one) is 7%, toms and crashes 3%. A groove with your exact hats but a different kick can score at most 10% from the hats.
+- **Notes must be where your beat has them:** fully the same within a 48th of a beat (a player's looseness, about 10 ms at 120 BPM), less up to a 24th, and a sixteenth away is a different pattern.
+- **Notes either side has and the other doesn't count against the match alike.** Ghost notes (under 55% of that drum's loudest) count about a third as much.
+- **Every bar of a groove is tried,** and the groove at half and double time as well (those count 85%: the same time first). Another bar length counts 75%. Another feel (straight / swung) counts 90%. Tempos an octave apart count 90%, closer ones less taken off.
+- 100% now means the same kick and snare pattern.
+
+Measured on a simulated library (60 kick-and-snare patterns, three in four of them near misses of another (two kicks moved or dropped), each in 4 versions with different hats or ride, plus decoys with the beat's own hats over other kicks; each pattern searched with new hats and loose timing): the right pattern first 88% -> 98% of the time, and the whole top 5 the right pattern 49% -> 82%. With one kick of the beat missing: 81% -> 90% and 44% -> 75%.
+
+It's also faster: about 30 microseconds a groove (was about 57), spread across your computer's cores. A first search over 100,000 grooves takes about a second on a 4-core machine (measured here per groove, not on your library); searching again with filters or folders reuses the scores.
+
+**TAP TO FIND is gone** (you never use it). Its button, its panel with the pads, the loop and its metronome are removed; FIND SIMILAR's box takes its space. The song track's CLICK is unchanged.
+
+Not checked here: your own groove packs and beats (they aren't on this machine). If a search still puts the wrong grooves first, send me the beat you dropped and what came up.
+
 ## 0.97.0
 
 The groove player, looked through end to end: why some grooves played the wrong drums or at an odd tempo, and why
