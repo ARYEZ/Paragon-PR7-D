@@ -14,12 +14,13 @@ namespace grooves
         // What was read from a file, kept with what it was read as (so a changed file, or folder map, is read again),
         // and the index's format ("2": with FEEL, 0.5.0; "3": with the rhythm, 0.6.0; "4": the rhythm's velocities and
         // the clap as a snare, 0.31.0; anything older is read again, once).
-        juce::String stamp (const juce::File& f, Layout layout)
+        juce::String stamp (const juce::File& f, int mapChoice)
         {
             // (0.58.0: GROOVE LIBRARY's notes became the owner's full map: its folders read again once, ":2".)
             // (0.63.0: "5:", read again once: tempos from names over a file's default 120, lengths to a file's own end.)
-            return "5:" + juce::String (f.getSize()) + ":" + juce::String (f.getLastModificationTime().toMilliseconds()) + ":"
-                   + juce::String ((int) layout) + (layout == Layout::grooveLibrary ? ":2" : "");
+            // (0.96.0: "6:", read again once: each groove's own map (AUTOMATIC: -1), lengths from note tracks only.)
+            return "6:" + juce::String (f.getSize()) + ":" + juce::String (f.getLastModificationTime().toMilliseconds()) + ":"
+                   + juce::String (mapChoice) + (mapChoice == (int) Layout::grooveLibrary ? ":2" : "");
         }
 
         std::unique_ptr<juce::XmlElement> toXml (const Entry& e, const juce::String& key)
@@ -42,6 +43,7 @@ namespace grooves
                 x->setAttribute ("tags", e.tags.joinIntoString ("|"));
             if (e.priority != 0)
                 x->setAttribute ("prio", e.priority);
+            x->setAttribute ("map", e.layout);   // 0.96.0: the layout its notes were read as
             return x;
         }
 
@@ -62,6 +64,7 @@ namespace grooves
             e.tags = juce::StringArray::fromTokens (x.getStringAttribute ("tags"), "|", "");
             e.tags.removeEmptyStrings();
             e.priority = x.getIntAttribute ("prio");
+            e.layout = juce::jlimit (0, synth::drums::notemap::layoutNames.size() - 1, x.getIntAttribute ("map", 1));
             return e;
         }
 
@@ -82,6 +85,7 @@ namespace grooves
             e.numHits = (int) g.hits.size();
             e.feel = g.feel;
             e.rhythm = std::make_shared<const Rhythm> (rhythmOf (g, layout));
+            e.layout = (int) g.layout;
             return e;
         }
     }
@@ -103,7 +107,9 @@ namespace grooves
     {
         juce::String s (subfolders ? "1" : "0");
         for (const auto& f : folders)
-            s << "|" << f.folder.getFullPathName() << ":" << (int) f.layout;
+            s << "|" << f.folder.getFullPathName() << ":" << f.mapChoice();
+        for (const auto& m : folderMaps)   // (0.96.0)
+            s << "|" << m.folder.getFullPathName() << "=" << m.map;
         return s;
     }
 
@@ -142,16 +148,14 @@ namespace grooves
             for (const auto* x : xml->getChildWithTagNameIterator ("G"))
             {
                 auto e = fromXml (*x);
-                for (int f = 0; f < (int) folders.size(); ++f)
-                    if (e.file.isAChildOf (folders[(size_t) f].folder))
-                    {
-                        e.folder = f;
-                        e.name = e.file.getFileNameWithoutExtension();
-                        e.family = e.file.getParentDirectory().getFileName();
-                        e.part = partOf (e.file);
-                        known.push_back (e);
-                        break;
-                    }
+                if (const auto f = folderOfFile (e.file); f >= 0)   // (0.96.0: the deepest)
+                {
+                    e.folder = f;
+                    e.name = e.file.getFileNameWithoutExtension();
+                    e.family = e.file.getParentDirectory().getFileName();
+                    e.part = partOf (e.file);
+                    known.push_back (e);
+                }
             }
             cacheEntries (known);
             publish (std::move (known));
@@ -169,10 +173,22 @@ namespace grooves
         if (xml == nullptr)
             return;
         subfolders = xml->getBoolAttribute ("subfolders", true);
+        // 0.96.0: folders linked before (no "version" 2) come back AUTOMATIC: one map for a whole linked folder played
+        // its packs written for other layouts as the wrong drums.
+        const auto before096 = xml->getIntAttribute ("version", 1) < 2;
         for (const auto* f : xml->getChildWithTagNameIterator ("Folder"))
-            folders.push_back ({ juce::File (f->getStringAttribute ("path")),
-                                 (Layout) juce::jlimit (0, synth::drums::notemap::layoutNames.size() - 1, f->getIntAttribute ("map", (int) Layout::grooveLibrary)),
-                                 f->getBoolAttribute ("user"), f->getBoolAttribute ("excluded") });
+        {
+            LinkedFolder linked;
+            linked.folder = juce::File (f->getStringAttribute ("path"));
+            linked.layout = (Layout) juce::jlimit (0, synth::drums::notemap::layoutNames.size() - 1, f->getIntAttribute ("map", (int) Layout::grooveLibrary));
+            linked.automatic = before096 || f->getBoolAttribute ("auto", true);
+            linked.user = f->getBoolAttribute ("user");
+            linked.excluded = f->getBoolAttribute ("excluded");
+            folders.push_back (linked);
+        }
+        for (const auto* f : xml->getChildWithTagNameIterator ("FolderMap"))
+            folderMaps.push_back ({ juce::File (f->getStringAttribute ("path")),
+                                    juce::jlimit (autoMap, synth::drums::notemap::layoutNames.size() - 1, f->getIntAttribute ("map", autoMap)) });
         for (const auto* f : xml->getChildWithTagNameIterator ("Favourite"))
             favourites.addIfNotAlreadyThere (f->getStringAttribute ("path"));
         favourites.sort (false);
@@ -200,16 +216,26 @@ namespace grooves
     void Library::save() const
     {
         juce::XmlElement xml ("Grooves");
+        xml.setAttribute ("version", 2);   // 0.96.0: "auto" on each folder, FolderMap choices
         xml.setAttribute ("subfolders", subfolders);
         for (const auto& f : folders)
         {
             auto* e = xml.createNewChildElement ("Folder");
             e->setAttribute ("path", f.folder.getFullPathName());
-            e->setAttribute ("map", (int) f.layout);
+            // (PR7-S reads "map" for every groove in the folder: AUTOMATIC as GROOVE LIBRARY there, each groove's own
+            // layout is in the index's "map".)
+            e->setAttribute ("map", f.automatic ? (int) Layout::grooveLibrary : (int) f.layout);
+            e->setAttribute ("auto", f.automatic);
             if (f.user)
                 e->setAttribute ("user", true);
             if (f.excluded)
                 e->setAttribute ("excluded", true);
+        }
+        for (const auto& m : folderMaps)
+        {
+            auto* e = xml.createNewChildElement ("FolderMap");
+            e->setAttribute ("path", m.folder.getFullPathName());
+            e->setAttribute ("map", m.map);
         }
         for (const auto& path : favourites)
             xml.createNewChildElement ("Favourite")->setAttribute ("path", path);
@@ -240,7 +266,7 @@ namespace grooves
         stopScan();   // the folders change under it
         // Before the USER MIDI folder, which stays last.
         const auto at = ! folders.empty() && folders.back().user ? folders.end() - 1 : folders.end();
-        folders.insert (at, { folder, Layout::grooveLibrary });
+        folders.insert (at, { folder, Layout::grooveLibrary, true });
         save();
         scan();
         return true;
@@ -258,7 +284,7 @@ namespace grooves
                 save();
                 return;
             }
-        folders.push_back ({ folder, Layout::grooveLibrary, true, false });
+        folders.push_back ({ folder, Layout::grooveLibrary, true, true, false });
         save();
     }
 
@@ -351,12 +377,117 @@ namespace grooves
 
     void Library::setLayout (int folder, Layout layout)
     {
-        if (folder < 0 || folder >= (int) folders.size() || folders[(size_t) folder].layout == layout)
+        if (folder >= 0 && folder < (int) folders.size())
+            setFolderMap (folders[(size_t) folder].folder, (int) layout);
+    }
+
+    void Library::setFolderMap (const juce::File& folder, int map)
+    {
+        map = juce::jlimit (autoMap, synth::drums::notemap::layoutNames.size() - 1, map);
+        for (auto& f : folders)
+            if (f.folder == folder)
+            {
+                if (f.mapChoice() == map)
+                    return;
+                stopScan();
+                f.automatic = map == autoMap;
+                if (map != autoMap)
+                    f.layout = (Layout) map;
+                save();
+                scan();   // its grooves read again (their drums and power hands change)
+                return;
+            }
+        if (folderOfFile (folder) < 0)
+            return;   // not inside a linked folder
+        for (auto& m : folderMaps)
+            if (m.folder == folder)
+            {
+                if (m.map == map)
+                    return;
+                stopScan();
+                m.map = map;
+                save();
+                scan();
+                return;
+            }
+        stopScan();
+        folderMaps.push_back ({ folder, map });
+        save();
+        scan();
+    }
+
+    void Library::clearFolderMap (const juce::File& folder)
+    {
+        const auto before = folderMaps.size();
+        if (std::erase_if (folderMaps, [&folder] (const FolderMap& m) { return m.folder == folder; }) == 0 || before == 0)
             return;
         stopScan();
-        folders[(size_t) folder].layout = layout;
         save();
-        scan();   // its power hands change
+        scan();
+    }
+
+    std::optional<int> Library::folderMapOn (const juce::File& folder) const
+    {
+        for (const auto& f : folders)
+            if (f.folder == folder)
+                return f.mapChoice();
+        for (const auto& m : folderMaps)
+            if (m.folder == folder)
+                return m.map;
+        return std::nullopt;
+    }
+
+    int Library::folderOfFile (const juce::File& file) const
+    {
+        auto best = -1;
+        for (int i = 0; i < (int) folders.size(); ++i)
+        {
+            const auto& f = folders[(size_t) i].folder;
+            if ((file == f || file.isAChildOf (f))
+                && (best < 0 || f.isAChildOf (folders[(size_t) best].folder)))
+                best = i;
+        }
+        return best;
+    }
+
+    Library::MapChoice Library::mapChoiceFor (const juce::File& file) const
+    {
+        // The deepest folder with a choice: a FolderMap, else the linked folder's.
+        MapChoice choice;
+        const auto linked = folderOfFile (file);
+        if (linked >= 0)
+            choice = { folders[(size_t) linked].mapChoice(), folders[(size_t) linked].folder };
+        for (const auto& m : folderMaps)
+            if ((file == m.folder || file.isAChildOf (m.folder))
+                && (choice.setOn == juce::File() || m.folder.isAChildOf (choice.setOn)))
+                choice = { m.map, m.folder };
+        return choice;
+    }
+
+    void Library::resolveMap (Groove& g, const synth::drums::notemap::Map& custom, int root) const
+    {
+        const auto choice = mapChoiceFor (g.file);
+        juce::String why;
+        Layout layout;
+        if (choice.map == autoMap)
+            layout = detectLayout (g, &why);
+        else
+        {
+            layout = (Layout) choice.map;
+            why = "set on \"" + choice.setOn.getFileName() + "\"";
+        }
+        useMap (g, synth::drums::notemap::mapFor (layout, custom, root));
+        g.layout = layout;
+        g.layoutKnown = true;
+        g.mapWhy = why;
+    }
+
+    std::optional<Groove> Library::readGroove (const juce::File& file, const synth::drums::notemap::Map& custom, int root) const
+    {
+        auto g = grooves::read (file, synth::drums::notemap::grooveLibrary());
+        if (g.has_value())
+            resolveMap (*g, custom, root);
+        return g;
     }
 
     void Library::setSubfolders (bool on)
@@ -371,7 +502,9 @@ namespace grooves
     synth::drums::notemap::Map Library::layoutFor (int folder, const synth::drums::notemap::Map& custom, int root) const
     {
         using namespace synth::drums::notemap;
-        switch (folder >= 0 && folder < (int) folders.size() ? folders[(size_t) folder].layout : Layout::grooveLibrary)
+        // (An AUTOMATIC folder: GROOVE LIBRARY here; its grooves each get their own through readGroove.)
+        switch (folder >= 0 && folder < (int) folders.size() && ! folders[(size_t) folder].automatic ? folders[(size_t) folder].layout
+                                                                                                      : Layout::grooveLibrary)
         {
             case Layout::root: return rootLayout (root);
             case Layout::generalMidi: return generalMidi();
@@ -441,16 +574,14 @@ namespace grooves
             {
                 auto e = item.second;
                 e.fromDatabase = item.first.startsWith ("db");
-                for (int f = 0; f < (int) folders.size(); ++f)
-                    if (e.file.isAChildOf (folders[(size_t) f].folder))
-                    {
-                        e.folder = f;
-                        e.name = e.file.getFileNameWithoutExtension();
-                        e.family = e.file.getParentDirectory().getFileName();
-                        e.part = partOf (e.file);
-                        known.push_back (std::move (e));
-                        break;
-                    }
+                if (const auto f = folderOfFile (e.file); f >= 0)   // (0.96.0: the deepest)
+                {
+                    e.folder = f;
+                    e.name = e.file.getFileNameWithoutExtension();
+                    e.family = e.file.getParentDirectory().getFileName();
+                    e.part = partOf (e.file);
+                    known.push_back (std::move (e));
+                }
             }
             cacheEntries (known);
             publish (std::move (known));
@@ -515,9 +646,15 @@ namespace grooves
         // the grooves you're looking at come in first however big the rest is.
         const auto walk = [&] (int f, const juce::File& from)
         {
-            const auto& linked = folders[(size_t) f];
-            // CUSTOM and ROOT files: their power hand from the factory layout (the plugin's own map can change any time).
-            const auto map = layoutFor (f, synth::drums::notemap::grooveLibrary(), 36);
+            // Each groove read with its own map (0.96.0): its folder's choice, or AUTOMATIC's from the groove. CUSTOM
+            // and ROOT: the factory layout and C1 here (the plugin's own map can change any time).
+            const auto map = synth::drums::notemap::grooveLibrary();
+            const auto resolved = [this] (std::optional<Groove> g)
+            {
+                if (g.has_value())
+                    resolveMap (*g, synth::drums::notemap::grooveLibrary(), 36);
+                return g;
+            };
             const auto add = [&] (const juce::File& file, const juce::String& key, auto readIt, const db::Contents::Item* item = nullptr)
             {
                 const auto path = file.getFullPathName();
@@ -533,9 +670,9 @@ namespace grooves
                 auto isNew = false;
                 if (const auto known = before.find (path); known != before.end() && known->second.first == key)
                     e = known->second.second;
-                else if (const auto g = readIt())
+                else if (const auto g = resolved (readIt()))
                 {
-                    e = entryOf (*g, f, map);
+                    e = entryOf (*g, f, g->map);
                     if (item != nullptr)
                     {
                         e.tags = item->tags;
@@ -556,6 +693,8 @@ namespace grooves
                 seen.insert (file.getFullPathName());
                 e.fromDatabase = key.startsWith ("db");
                 e.folder = f;
+                if (const auto deepest = folderOfFile (file); deepest >= 0)
+                    e.folder = deepest;   // (0.96.0: the deepest linked folder it's in, when linked folders nest)
                 e.name = file.getFileNameWithoutExtension();
                 e.family = file.getParentDirectory().getFileName();
                 e.part = partOf (file);
@@ -582,7 +721,7 @@ namespace grooves
                     // own size and date.
                     if (! db::isDatabase (file))
                         continue;
-                    const auto key = "db4:" + stamp (file, linked.layout);   // (4: with the database's labels, 0.16.0)
+                    const auto key = "db4:" + stamp (file, mapChoiceFor (file).map);   // (4: with the database's labels, 0.16.0)
                     // 0.15.2: unchanged (its size and date as read before): its grooves as listed, without reading it.
                     const auto inside = file.getFullPathName() + juce::File::getSeparatorString();
                     std::vector<juce::File> listed;
@@ -608,7 +747,7 @@ namespace grooves
                     }
                     continue;
                 }
-                add (file, stamp (file, linked.layout), [&] { return grooves::read (file, map); });
+                add (file, stamp (file, mapChoiceFor (file).map), [&] { return grooves::read (file, map); });
             }
         };
         const auto first = getFocus();

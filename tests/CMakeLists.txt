@@ -37,6 +37,7 @@ add_executable(ParagonX1Tests
     GrooveDatabaseTests.cpp
     GroovePlayerTests.cpp
     GrooveCatalogueTests.cpp
+    GrooveMapTests.cpp
     RhythmTests.cpp
     SongTests.cpp
     StudioLinkTests.cpp

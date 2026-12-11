@@ -800,7 +800,7 @@ TEST_CASE ("Render the editor to a PNG", "[.][snapshot]")
         {
             processor.stopGroove();
             for (const auto* name : { "Verse 01", "Fill 01", "Chorus 01", "Verse 02", "Fill 01", "Bridge 01" })
-                if (const auto g = grooves::read (groovePack.getChildFile ("Rock 96 BPM").getChildFile (juce::String (name) + ".mid"), processor.grooveLayout (0)))
+                if (const auto g = processor.readGroove (groovePack.getChildFile ("Rock 96 BPM").getChildFile (juce::String (name) + ".mid")))
                     processor.addToSong (*g, 0);
             auto edited = processor.getSong();
             edited.resize (0, 32.0);

@@ -316,11 +316,14 @@ namespace synth::drumseq
         return notes;
     }
 
+    // `mark` (0.96.0): a text event saying which layout `notes` are in (grooves::mapMark), for reading it back.
     inline juce::MidiFile toMidi (const Pattern& pattern, const Settings& s, const std::array<int, numRows>& notes, double bpm,
-                                  const std::array<double, numRows>& leadSeconds = {})
+                                  const std::array<double, numRows>& leadSeconds = {}, const juce::String& mark = {})
     {
         constexpr int ticksPerBeat = 960;
         juce::MidiMessageSequence track;
+        if (mark.isNotEmpty())
+            track.addEvent (juce::MidiMessage::textMetaEvent (1, mark), 0.0);
         track.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60.0e6 / juce::jmax (1.0, bpm))), 0.0);
         const auto ticksPerStep = s.beatsPerStep() * ticksPerBeat;
         const auto lengthTicks = s.lengthSteps() * ticksPerStep;

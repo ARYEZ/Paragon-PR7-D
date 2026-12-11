@@ -182,6 +182,19 @@ namespace synth::drums::notemap
         return m;
     }
 
+    // 0.96.0: a layout's map (ROOT from `root`, CUSTOM the player's own `custom`).
+    inline Map mapFor (Layout layout, const Map& custom, int root)
+    {
+        switch (layout)
+        {
+            case Layout::root: return rootLayout (root);
+            case Layout::generalMidi: return generalMidi();
+            case Layout::custom: return custom;
+            case Layout::grooveLibrary: break;
+        }
+        return grooveLibrary();
+    }
+
     // The note a slot is written on in a MIDI export (and shown beside its row): a layout's main note for it (the
     // General MIDI one where it has one), else the lowest note that plays it, else -1.
     inline int homeNote (const Map& m, Layout layout, int slot, int root)

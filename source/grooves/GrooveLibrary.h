@@ -19,7 +19,8 @@ namespace grooves
     struct Entry
     {
         juce::File file;
-        int folder = 0;              // which linked folder it's in
+        int folder = 0;              // which linked folder it's in (0.96.0: the deepest, when linked folders nest)
+        int layout = 1;              // 0.96.0: the layout its notes were read as (notemap::Layout; for PR7-S too)
         juce::String name;
         juce::String family;         // the folder it's in, by name ("Funky 16ths 102 BPM")
         double bpm = 120.0;
@@ -169,11 +170,18 @@ namespace grooves
         std::array<bool, numColumns> impossible {};   // TYPE asks for a value the library hasn't: nothing passes
     };
 
+    // 0.96.0: a folder's NOTE MAP choice: a layout (notemap::Layout as a number) or AUTOMATIC (each groove's own, worked
+    // out from it: detectLayout).
+    inline constexpr int autoMap = -1;
+
     struct LinkedFolder
     {
         juce::File folder;
         // Which drum each note in its files is ("FILES' MAP"): groove packs are written for different layouts.
+        // 0.96.0: `automatic` (the default, and every folder linked before): each groove's own; else `layout`.
         synth::drums::notemap::Layout layout = synth::drums::notemap::Layout::grooveLibrary;
+        bool automatic = true;
+        int mapChoice() const noexcept { return automatic ? autoMap : (int) layout; }
         bool user = false;       // 0.16.0: the USER MIDI folder (PR7-D's own, in the presets folder: files dropped in)
         bool excluded = false;   // 0.16.0: left out of searches and filters (listed only when browsing inside it)
     };
@@ -205,7 +213,25 @@ namespace grooves
         const std::vector<LinkedFolder>& getFolders() const noexcept { return folders; }
         bool addFolder (const juce::File&);
         void removeFolder (int);
-        void setLayout (int folder, synth::drums::notemap::Layout);
+        void setLayout (int folder, synth::drums::notemap::Layout);   // a fixed map for a linked folder (setFolderMap)
+        // 0.96.0: THE NOTE MAP OF ANY FOLDER: a linked folder or one inside it (a pack), AUTOMATIC or a layout, for its
+        // grooves and those in the folders under it that have none of their own (the deepest choice wins). Before
+        // 0.96.0 a pack's menu set the whole linked folder's map.
+        void setFolderMap (const juce::File& folder, int map);
+        void clearFolderMap (const juce::File& folder);   // a folder inside a linked one: its parent's choice again
+        std::optional<int> folderMapOn (const juce::File& folder) const;   // set on that very folder (none: inherited)
+        struct MapChoice
+        {
+            int map = autoMap;
+            juce::File setOn;   // the folder it's set on (none: AUTOMATIC by default, outside the linked folders)
+        };
+        MapChoice mapChoiceFor (const juce::File& fileOrFolder) const;
+        int folderOfFile (const juce::File&) const;   // the deepest linked folder it's in (-1: none)
+        // 0.96.0: A GROOVE READ WITH ITS MAP: its folder's choice (AUTOMATIC outside the linked folders), worked out
+        // from the groove when AUTOMATIC; `custom` and `root` for CUSTOM and ROOT. Everything that plays or places a
+        // groove reads it so (ParagonX1AudioProcessor::readGroove).
+        std::optional<Groove> readGroove (const juce::File&, const synth::drums::notemap::Map& custom, int root) const;
+        void resolveMap (Groove&, const synth::drums::notemap::Map& custom, int root) const;
         bool getSubfolders() const noexcept { return subfolders; }
         void setSubfolders (bool);
         // How a folder's files' notes become drums: its map (CUSTOM: the plugin's own, `custom`; ROOT from `root`).
@@ -313,6 +339,8 @@ namespace grooves
 
         juce::File settingsFile, indexFile;
         std::vector<LinkedFolder> folders;
+        struct FolderMap { juce::File folder; int map = autoMap; };
+        std::vector<FolderMap> folderMaps;   // 0.96.0: choices on folders inside the linked ones
         bool subfolders = true;
         juce::StringArray favourites;   // full paths, sorted
         juce::Time lastChecked;         // the last check of the folders finished (needsSync)

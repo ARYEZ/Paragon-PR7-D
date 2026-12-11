@@ -555,6 +555,8 @@ GroovesPage::GroovesPage (ParagonX1AudioProcessor& p) : processor (p), library (
     status.setColour (juce::Label::textColourId, ParagonColours::textDim);
     status.setJustificationType (juce::Justification::centredRight);
     playing.setColour (juce::Label::textColourId, ParagonColours::accent);
+    playing.setMinimumHorizontalScale (0.6f);   // (0.96.0: two lines: the groove and its tempo, its map and why)
+    playing.setFont (juce::FontOptions (11.0f, juce::Font::bold));
     for (juce::Component* c : { (juce::Component*) &menuButton, (juce::Component*) &backButton, (juce::Component*) &forwardButton,
                                 (juce::Component*) &originalTempo, (juce::Component*) &tempoLabel, (juce::Component*) &factor,
                                 (juce::Component*) &velocityLabel, (juce::Component*) &velocity, (juce::Component*) &stop, (juce::Component*) &rerack,
@@ -963,12 +965,31 @@ void GroovesPage::showFolderMenu (const juce::File& folder)
     juce::PopupMenu menu;
     if (f >= 0)
     {
+        // 0.96.0: this folder's own (and the folders in it that have none of their own); it set the whole linked
+        // folder's before, whichever pack it was opened on. AUTOMATIC: each groove's own (grooves::detectLayout).
+        const auto now = library.mapChoiceFor (folder);
+        const auto here = library.folderMapOn (folder);
         juce::PopupMenu maps;
+        maps.addSectionHeader ("FOR \"" + folder.getFileName().toUpperCase() + "\" AND THE FOLDERS IN IT");
+        maps.addItem ("AUTOMATIC (each groove's own: from its folder names and notes)", true, now.map == grooves::autoMap,
+                      [this, folder] { library.setFolderMap (folder, grooves::autoMap); });
         for (int l = 0; l < synth::drums::notemap::layoutNames.size(); ++l)
-            maps.addItem (synth::drums::notemap::layoutNames[l], true, (int) folders[(size_t) f].layout == l, [this, f, l]
-            {
-                library.setLayout (f, (synth::drums::notemap::Layout) l);
-            });
+        {
+            const auto name = l == (int) synth::drums::notemap::Layout::root ? juce::String ("Root (this plugin's own keys: not for groove packs)")
+                            : l == (int) synth::drums::notemap::Layout::custom ? juce::String ("Custom (your map in SETTINGS)")
+                            : synth::drums::notemap::layoutNames[l];
+            maps.addItem (name, true, now.map == l, [this, folder, l] { library.setFolderMap (folder, l); });
+        }
+        if (here.has_value() && ! isRoot)
+        {
+            maps.addSeparator();
+            maps.addItem ("AS THE FOLDER ABOVE", [this, folder] { library.clearFolderMap (folder); });
+        }
+        else if (! here.has_value() && now.setOn != juce::File())
+        {
+            maps.addSeparator();
+            maps.addItem ("(now: as set on \"" + now.setOn.getFileName() + "\")", false, false, [] {});
+        }
         menu.addSubMenu ("NOTE MAP (which drum each note is)", maps);
     }
     if (inUser && folder.isDirectory())
@@ -1562,12 +1583,11 @@ void GroovesPage::findSimilar (int row)
 
 bool GroovesPage::findLikeFile (const juce::File& file)
 {
-    const auto layout = processor.getMapLayout() == synth::drums::notemap::Layout::root ? synth::drums::notemap::grooveLibrary()
-                                                                                          : processor.getNoteMap();
-    const auto g = grooves::read (file, layout);
+    // 0.96.0: read as any groove is (its folder's map, else AUTOMATIC), no longer through the kit's own map.
+    const auto g = processor.readGroove (file);
     if (! g.has_value())
         return false;
-    findByRhythm (grooves::searchRhythm (grooves::rhythmOf (*g, layout)), tapPanel->getGrid(),
+    findByRhythm (grooves::searchRhythm (grooves::rhythmOf (*g, g->map)), tapPanel->getGrid(),
                   file.getFileNameWithoutExtension());
     return true;
 }
@@ -1685,8 +1705,18 @@ void GroovesPage::timerCallback()
 
     const auto file = processor.getGrooveFile();
     const auto position = processor.getGroovePosition();
-    playing.setText (position >= 0.0 && file != juce::File() ? "PLAYING: " + file.getFileNameWithoutExtension() : juce::String(),
-                     juce::dontSendNotification);
+    if (const auto text = playingText(); text != playing.getText())
+    {
+        playing.setText (text, juce::dontSendNotification);
+        // The whole of it on the pointer, where tempo and map are said in full.
+        const auto info = processor.getGrooveInfo();
+        playing.setTooltip (info.playing ? text.replace ("\n", "  ") + "\nTempo: "
+                                               + (info.songTempo ? juce::String ("your song's (ORIGINAL TEMPO off)")
+                                                  : ! info.ownKnown ? juce::String ("120: the file has none, nor its name or folders")
+                                                  : info.tempoFrom == grooves::TempoFrom::name ? "from \"" + info.tempoName + "\""
+                                                  : juce::String ("the file's own"))
+                                           : juce::String());
+    }
     const auto nowPlaying = position >= 0.0 ? file : juce::File();
     if (nowPlaying != shownPlaying)
     {
@@ -1725,7 +1755,7 @@ std::optional<grooves::Groove> GroovesPage::readRow (int row) const
     if (row < 0 || row >= (int) results.size())
         return std::nullopt;
     const auto& e = *results[(size_t) row].entry;
-    return grooves::read (e.file, processor.grooveLayout (e.folder));
+    return processor.readGroove (e.file);   // 0.96.0: with its own map
 }
 
 bool GroovesPage::addRowToSong (int row, double beat)
@@ -1786,6 +1816,33 @@ bool GroovesPage::copyRowForSong (int row)
     return true;
 }
 
+juce::String GroovesPage::playingText() const
+{
+    // 0.96.0: what it plays as: its tempo now (the song's or its own, and where its own came from) and its map (and why),
+    // so a groove that sounds wrong says why ("GENERAL MIDI MAP: \"GM\" folder").
+    const auto info = processor.getGrooveInfo();
+    if (! info.playing || info.file == juce::File())
+        return {};
+    const auto dot = juce::String::fromUTF8 ("  \xc2\xb7  ");
+    juce::String text ("PLAYING " + info.file.getFileNameWithoutExtension().toUpperCase());
+    text << dot << juce::String (info.bpmNow, info.bpmNow == std::floor (info.bpmNow) ? 0 : 1) << " BPM";
+    if (info.songTempo)
+        text << " (SONG)";
+    else if (! info.ownKnown)
+        text << " (NO TEMPO IN IT)";
+    else if (info.tempoFrom == grooves::TempoFrom::name)
+        text << " (NAME)";
+    else
+        text << " (FILE)";
+    if (info.layoutName.isNotEmpty())
+    {
+        text << "\nMAP: " << info.layoutName.toUpperCase();
+        if (info.mapWhy.isNotEmpty())
+            text << dot << info.mapWhy.toUpperCase();
+    }
+    return text;
+}
+
 void GroovesPage::playRow (int row, bool loop)
 {
     if (const auto g = readRow (row))
@@ -1799,7 +1856,7 @@ void GroovesPage::selectedRowsChanged (int row)
     if (const auto g = readRow (row))
     {
         partsOf = g->file;
-        const auto map = processor.grooveLayout (results[(size_t) row].entry->folder);
+        const auto& map = g->map;   // 0.96.0: the map it plays with
         for (const auto& h : g->hits)
             if (const auto part = grooves::drumPartOf (synth::drums::notemap::slotOf (map, h.note)); part >= 0)
                 ++partCounts[(size_t) part];
@@ -2156,7 +2213,7 @@ void GroovesPage::resized()
     place (top, stop, 64, 14);
     rerack.setBounds (top.removeFromRight (96).withSizeKeepingCentre (96, 30));
     top.removeFromRight (12);
-    status.setBounds (top.removeFromRight (280));
+    status.setBounds (top.removeFromRight (190));   // (0.96.0: 280 before; the PLAYING line needs the room)
     playing.setBounds (top);
     area.removeFromTop (12);
 

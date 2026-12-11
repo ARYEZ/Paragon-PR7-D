@@ -481,8 +481,25 @@ public:
     // 0.54.0: EDIT PLAY STYLE's AMOUNT learned from the library's grooves (song/AmountModel.h), learned again whenever
     // the list of grooves changes (on the next ask). Message thread.
     const song::playstyle::AmountModel& getAmountModel();
-    // How a groove in linked folder `folder` is played: its notes through that folder's map.
+    // A linked folder's fixed map (an AUTOMATIC folder: GROOVE LIBRARY). 0.96.0: grooves are read with readGroove,
+    // which chooses each one's map; every use of a groove (below) takes the map it was read with (Groove::map), and the
+    // `folder` arguments are kept for older callers only.
     synth::drums::notemap::Map grooveLayout (int folder) const;
+    // 0.96.0: a MIDI groove read with its map: its folder's NOTE MAP choice (any folder, the deepest; AUTOMATIC when none
+    // is set and for files from outside the linked folders: worked out from the groove), ROOT and CUSTOM as this kit's.
+    std::optional<grooves::Groove> readGroove (const juce::File&) const;
+    // 0.96.0: what the groove playing plays as (for the GROOVES page's line): its tempo now and where its own came from,
+    // the layout its notes are read as and why.
+    struct GrooveInfo
+    {
+        bool playing = false;
+        juce::File file;
+        double bpmNow = 0.0, ownBpm = 0.0;
+        bool songTempo = true, ownKnown = false;
+        grooves::TempoFrom tempoFrom = grooves::TempoFrom::none;
+        juce::String tempoName, layoutName, mapWhy;
+    };
+    GrooveInfo getGrooveInfo() const;
     // Plays it through the kit from its start, looping or once, at the preview's tempo and velocity (the library's
     // settings: call applyGroovePreview after changing them).
     // GROOVE PARTS (0.7.0): `parts` (grooves::DrumPart bits) the drums it plays: the rest of the groove left out.
@@ -497,7 +514,7 @@ public:
     // DRAG OUT: the groove as a MIDI file (in the temporary folder) for a DAW track or the desktop: velocity scaled, notes
     // moved for the factor, and (FOR THIS KIT) on this kit's notes in its map (as written, if the folder's map is it).
     juce::File grooveDragFile (const grooves::Groove&, int folder, unsigned parts = grooves::allParts) const;
-    std::function<int (int)> grooveNoteFor (int folder, unsigned parts = grooves::allParts) const;
+    std::function<int (int)> grooveNoteFor (const grooves::Groove&, unsigned parts = grooves::allParts) const;
     // INTO THE SEQUENCER (0.5.0): the groove as drum sequencer pattern `pattern` (0-3), replacing it: each hit a note on
     // its drum's row at its exact place (off the grid too), with its velocity, the preview's factor and velocity scale;
     // LENGTH set to the groove's (at most maxBeats: hits after that are left out), the sequencer on, playing it.
@@ -860,8 +877,14 @@ private:
         double lengthBeats = 4.0, bpm = 120.0, endBeat = 4.0;
         bool loop = true;
         juce::File file;
+        // 0.96.0: for the page's line (getGrooveInfo)
+        bool bpmKnown = false;
+        grooves::TempoFrom tempoFrom = grooves::TempoFrom::none;
+        juce::String tempoName, layoutName, mapWhy;
     };
-    int collectGrooveHits (int numSamples) noexcept;   // audio thread: the preview's hits in the next numSamples
+    // audio thread: the preview's hits in the next numSamples (`dawBeat`: the DAW's beat at their start while it plays,
+    // else -1: 0.96.0, a looping preview at the song's tempo keeps to the song's beats)
+    int collectGrooveHits (int numSamples, double dawBeat = -1.0) noexcept;
     std::unique_ptr<grooves::Library> grooveFolders;
     std::unique_ptr<song::playstyle::AmountModel> amountModel;   // 0.54.0 (getAmountModel)
     int amountModelGeneration = -1;

@@ -153,6 +153,7 @@ private:
     void updateSuggestions();
     int folderIndexOf (const juce::File&) const;   // which linked folder holds it (-1: none)
     std::optional<grooves::Groove> readRow (int row) const;
+    juce::String playingText() const;   // 0.96.0: the PLAYING line (tempo and map, and why)
     std::vector<BrowserRow> rowsFor (const juce::File& folder) const;   // a browser column's rows for a folder
     std::vector<juce::File> childrenOf (const juce::File&) const;
     // 0.30.0: each folder's subfolders, read from the disk once until the library changes or RERACK (the browser asks
