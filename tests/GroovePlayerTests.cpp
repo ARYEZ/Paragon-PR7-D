@@ -185,7 +185,9 @@ TEST_CASE ("GROOVE PREVIEW: notes through the folder's map: 22 is the hats' clos
     gm.createDirectory();
     REQUIRE (u.p.getGrooveLibrary().addFolder (gm));
     u.p.getGrooveLibrary().setLayout (0, Layout::generalMidi);
-    u.p.playGroove (groove ({ { 0.0, 22 }, { 0.0, 42 } }), 0, false);
+    auto inGm = groove ({ { 0.0, 22 }, { 0.0, 42 } });
+    inGm.map = generalMidi();   // (0.96.0: a groove carries the map it was read with: readGroove gives it its folder's)
+    u.p.playGroove (inGm, 0, false);
     juce::AudioBuffer<float> buffer (2, blockSize);
     juce::MidiBuffer none;
     u.p.processBlock (buffer, none);
@@ -502,6 +504,7 @@ TEST_CASE ("GROOVE INTO THE SEQUENCER: a pattern with the groove's notes, played
     pack.createDirectory();
     REQUIRE (library.addFolder (pack));
     library.setLayout (0, synth::drums::notemap::Layout::generalMidi);   // (0.71.0: a map with a note no drum has; GROOVE LIBRARY plays every note now)
+    g.map = synth::drums::notemap::generalMidi();   // (0.96.0: a groove carries the map it was read with)
     const auto r = t.p.grooveToPattern (g, 0, 1);   // pattern B
     CHECK (r.placed == 3);
     CHECK (r.noDrum == 1);

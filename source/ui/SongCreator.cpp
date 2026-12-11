@@ -173,7 +173,7 @@ void SongCreator::audition (int part, int index)
 {
     chosenGroove = { part, index };
     if (const auto* e = entry (part, index))
-        if (const auto g = grooves::read (e->file, processor.grooveLayout (e->folder)))
+        if (const auto g = processor.readGroove (e->file))
             processor.playGroove (*g, e->folder, true);
     repaint();
 }
@@ -466,7 +466,7 @@ bool SongCreator::toPattern (int part, int index, int pattern)
     const auto* e = entry (part, index);
     if (e == nullptr)
         return false;
-    if (const auto g = grooves::read (e->file, processor.grooveLayout (e->folder)))
+    if (const auto g = processor.readGroove (e->file))
         return processor.grooveToPattern (*g, e->folder, pattern).placed > 0;
     return false;
 }

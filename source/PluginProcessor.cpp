@@ -913,7 +913,7 @@ void ParagonX1AudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, co
                         if (const auto slot = kit.slotFor (m.getNoteNumber()); slot >= 0)
                             recordMachineNote (seqHere + pos / getSampleRate() * seqBpm / 60.0, seqBpm, slot, m.getFloatVelocity(), sequencer);
         // The preview's hits and the song's, in sample order (the kit plays them in turn).
-        const auto numGrooveHits = collectGrooveHits (n);
+        const auto numGrooveHits = collectGrooveHits (n, ppq);
         const auto numHits = numGrooveHits + collectSongHits (n, ppq, bpm, grooveHits.data() + numGrooveHits, (int) grooveHits.size() - numGrooveHits);
         recordSongNotes (drums, start + done, n, kit);   // RECORD: this piece's notes at their song beats
         noteSongClicks (start + done, n, bpm);             // THE CLICK (0.44.0): this piece's beats
@@ -3392,7 +3392,8 @@ juce::MidiFile ParagonX1AudioProcessor::drumPatternToMidi (int pattern) const
         lead[k] = kit.slots[k].anchorSeconds();
         notes[k] = homeNote ((int) k);
     }
-    return synth::drumseq::toMidi (matrix.drumPatterns[p], getDrumSeqSettings(), notes, juce::jmax (1.0, getHostBpm()), lead);
+    return synth::drumseq::toMidi (matrix.drumPatterns[p], getDrumSeqSettings(), notes, juce::jmax (1.0, getHostBpm()), lead,
+                                   grooves::mapMark (getMapLayout()));   // (0.96.0: read back by its mark)
 }
 
 bool ParagonX1AudioProcessor::exportDrumMidi (int pattern, const juce::File& file) const
@@ -3981,10 +3982,34 @@ synth::drums::notemap::Map ParagonX1AudioProcessor::grooveLayout (int folder) co
     return grooveFolders->layoutFor (folder, customMap, juce::roundToInt (param (ParamIDs::drumsRoot)));
 }
 
-void ParagonX1AudioProcessor::playGroove (const grooves::Groove& groove, int folder, bool loop, unsigned parts)
+std::optional<grooves::Groove> ParagonX1AudioProcessor::readGroove (const juce::File& file) const
+{
+    return grooveFolders->readGroove (file, customMap, juce::roundToInt (param (ParamIDs::drumsRoot)));
+}
+
+ParagonX1AudioProcessor::GrooveInfo ParagonX1AudioProcessor::getGrooveInfo() const
+{
+    GrooveInfo info;
+    const auto p = groovePreview;
+    if (p == nullptr || groovePosition.load() < 0.0)
+        return info;
+    info.playing = true;
+    info.file = p->file;
+    info.ownBpm = p->bpm;
+    info.ownKnown = p->bpmKnown;
+    info.bpmNow = grooveTempo (p->bpm);
+    info.songTempo = grooveSongTempo.load();
+    info.tempoFrom = p->tempoFrom;
+    info.tempoName = p->tempoName;
+    info.layoutName = p->layoutName;
+    info.mapWhy = p->mapWhy;
+    return info;
+}
+
+void ParagonX1AudioProcessor::playGroove (const grooves::Groove& groove, int, bool loop, unsigned parts)
 {
     auto preview = std::make_shared<GroovePreview>();
-    const auto map = grooveLayout (folder);
+    const auto& map = groove.map;   // 0.96.0: the map it was read with
     for (const auto& h : groove.hits)
         if (const auto slot = synth::drums::notemap::slotOf (map, h.note); slot >= 0 && grooves::inParts (parts, slot))
             preview->hits.push_back ({ h.beat, slot, h.velocity });
@@ -3993,6 +4018,12 @@ void ParagonX1AudioProcessor::playGroove (const grooves::Groove& groove, int fol
     preview->bpm = groove.bpm;
     preview->loop = loop;
     preview->file = groove.file;
+    preview->bpmKnown = groove.bpmKnown;
+    preview->tempoFrom = groove.tempoFrom;
+    preview->tempoName = groove.tempoName;
+    if (groove.layoutKnown)
+        preview->layoutName = synth::drums::notemap::layoutNames[(int) groove.layout];
+    preview->mapWhy = groove.mapWhy;
     if (groovePreview != nullptr)
         retiredGrooves.emplace_back (groovePreview, juce::Time::getMillisecondCounterHiRes());
     groovePreview = preview;
@@ -4021,7 +4052,7 @@ double ParagonX1AudioProcessor::grooveTempo (double grooveBpm) const noexcept
     return (grooveSongTempo.load() ? juce::jmax (1.0, hostBpm.load()) : grooveBpm) * grooveFactor.load();
 }
 
-int ParagonX1AudioProcessor::collectGrooveHits (int numSamples) noexcept
+int ParagonX1AudioProcessor::collectGrooveHits (int numSamples, double dawBeat) noexcept
 {
     // The preview's hits in the next numSamples, at the preview's tempo: from its start when it's new, round and round
     // its whole bars when looping, once through (to its last hit) when not.
@@ -4045,6 +4076,15 @@ int ParagonX1AudioProcessor::collectGrooveHits (int numSamples) noexcept
         grooveBaseBeat += (double) grooveSamples * groovePerSample;   // the tempo changed: carry on from here
         grooveSamples = 0;
         groovePerSample = perSample;
+    }
+    // 0.96.0: looping at the song's tempo while the DAW plays, the groove keeps to the song's beats (its bar 1 on the
+    // song's bar lines, as the song's bars count from the start: x the factor): clicked mid-bar, it no longer starts
+    // its first beat there, half a beat off the music, which sounded like another tempo. It runs on from where it is
+    // when the DAW stops.
+    if (g->loop && grooveSongTempo.load() && dawBeat >= 0.0)
+    {
+        grooveBaseBeat = dawBeat * grooveFactor.load();
+        grooveSamples = 0;
     }
     const auto from = grooveBaseBeat + (double) grooveSamples * perSample;
     const auto to = grooveBaseBeat + (double) (grooveSamples + numSamples) * perSample;
@@ -4077,25 +4117,22 @@ int ParagonX1AudioProcessor::collectGrooveHits (int numSamples) noexcept
     return count;
 }
 
-std::function<int (int)> ParagonX1AudioProcessor::grooveNoteFor (int folder, unsigned parts) const
+std::function<int (int)> ParagonX1AudioProcessor::grooveNoteFor (const grooves::Groove& groove, unsigned parts) const
 {
+    const auto map = groove.map;   // 0.96.0: the map it was read with
     // GROOVE PARTS: notes on drums outside `parts` left out, whichever way the rest goes.
     if (parts != grooves::allParts)
     {
-        const auto map = grooveLayout (folder);
-        return [map, parts, rest = grooveNoteFor (folder)] (int note)
+        return [map, parts, rest = grooveNoteFor (groove)] (int note)
         {
             const auto slot = synth::drums::notemap::slotOf (map, note);
             return grooves::inParts (parts, slot) ? rest (note) : -1;
         };
     }
-    // As written: FOR THIS KIT off, or the folder's map is the one the kit plays (its notes already right, every
+    // As written: FOR THIS KIT off, or the groove's map is the one the kit plays (its notes already right, every
     // articulation kept). Else each note's drum on the kit's note for it (dropped if the kit has none).
-    const auto layout = folder >= 0 && folder < (int) grooveFolders->getFolders().size() ? grooveFolders->getFolders()[(size_t) folder].layout
-                                                                                          : synth::drums::notemap::Layout::grooveLibrary;
-    if (! grooveFolders->getPreview().forThisKit || layout == getMapLayout())
+    if (! grooveFolders->getPreview().forThisKit || map == getNoteMap())
         return [] (int note) { return note; };
-    const auto map = grooveLayout (folder);
     std::array<int, synth::drums::numSlots> home {};
     for (int k = 0; k < synth::drums::numSlots; ++k)
         home[(size_t) k] = homeNote (k);
@@ -4106,16 +4143,17 @@ std::function<int (int)> ParagonX1AudioProcessor::grooveNoteFor (int folder, uns
     };
 }
 
-ParagonX1AudioProcessor::GrooveToPattern ParagonX1AudioProcessor::grooveToPattern (const grooves::Groove& groove, int folder, int pattern)
+ParagonX1AudioProcessor::GrooveToPattern ParagonX1AudioProcessor::grooveToPattern (const grooves::Groove& groove, int, int pattern)
 {
-    return grooveToPattern (groove, grooveLayout (folder), pattern);
+    return grooveToPattern (groove, groove.map, pattern);   // 0.96.0: the map it was read with
 }
 
 ParagonX1AudioProcessor::GrooveToPattern ParagonX1AudioProcessor::grooveFileToPattern (const juce::File& file, int pattern)
 {
-    const auto map = getNoteMap();
-    if (const auto g = grooves::read (file, map))
-        return grooveToPattern (*g, map, pattern);
+    // 0.96.0: read as any groove is (its folder's map, else AUTOMATIC), no longer through the kit's own map: the same
+    // file played different drums dropped here than in the GROOVES list.
+    if (const auto g = readGroove (file))
+        return grooveToPattern (*g, g->map, pattern);
     return {};
 }
 
@@ -4168,7 +4206,7 @@ ParagonX1AudioProcessor::GrooveToPattern ParagonX1AudioProcessor::grooveToPatter
     return result;
 }
 
-ParagonX1AudioProcessor::GrooveToPattern ParagonX1AudioProcessor::layerParts (const grooves::Groove& groove, int folder, unsigned parts,
+ParagonX1AudioProcessor::GrooveToPattern ParagonX1AudioProcessor::layerParts (const grooves::Groove& groove, int, unsigned parts,
                                                                               int pattern)
 {
     namespace ds = synth::drumseq;
@@ -4178,7 +4216,7 @@ ParagonX1AudioProcessor::GrooveToPattern ParagonX1AudioProcessor::layerParts (co
     const auto settings = getDrumSeqSettings();
     const auto length = (double) settings.lengthBeats;
     const auto partLength = juce::jmax (0.25, groove.lengthBeats * scale);
-    const auto map = grooveLayout (folder);
+    const auto& map = groove.map;   // 0.96.0: the map it was read with
     pattern = juce::jlimit (0, ds::numPatterns - 1, pattern);
 
     // The pattern's notes on other drums kept; then the groove's parts, round and round to LENGTH.
@@ -4213,10 +4251,13 @@ ParagonX1AudioProcessor::GrooveToPattern ParagonX1AudioProcessor::layerParts (co
     return result;
 }
 
-juce::File ParagonX1AudioProcessor::grooveDragFile (const grooves::Groove& groove, int folder, unsigned parts) const
+juce::File ParagonX1AudioProcessor::grooveDragFile (const grooves::Groove& groove, int, unsigned parts) const
 {
     const auto p = grooveFolders->getPreview();
-    const auto midi = grooves::toMidi (groove, grooveTempo (groove.bpm), p.velocity, grooveNoteFor (folder, parts), p.factor);
+    // 0.96.0: marked with the layout its notes are in, so PR7-D reads the file back as written (dropped onto it again).
+    const auto onKitNotes = p.forThisKit && groove.map != getNoteMap();
+    const auto mark = onKitNotes ? grooves::mapMark (getMapLayout()) : groove.layoutKnown ? grooves::mapMark (groove.layout) : juce::String();
+    const auto midi = grooves::toMidi (groove, grooveTempo (groove.bpm), p.velocity, grooveNoteFor (groove, parts), p.factor, mark);
     const auto folderOut = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("PR7-D Grooves");
     folderOut.createDirectory();
     // GROOVE PARTS: a part on its own named for it ("... - Verse 01 HI-HAT").
@@ -4595,10 +4636,10 @@ void ParagonX1AudioProcessor::setSongSolo (song::SlotMask slots)
     installSong (songData);
 }
 
-song::Block ParagonX1AudioProcessor::songBlockFrom (const grooves::Groove& groove, int folder) const
+song::Block ParagonX1AudioProcessor::songBlockFrom (const grooves::Groove& groove, int) const
 {
     const auto p = grooveFolders->getPreview();
-    return song::blockFrom (groove, grooveLayout (folder), p.factor, p.velocity);
+    return song::blockFrom (groove, groove.map, p.factor, p.velocity);   // 0.96.0: the map it was read with
 }
 
 int ParagonX1AudioProcessor::addToSong (const grooves::Groove& groove, int folder, double beat)
@@ -4902,7 +4943,7 @@ void ParagonX1AudioProcessor::runSongClick (juce::AudioBuffer<float>& buffer, in
 
 juce::MidiFile ParagonX1AudioProcessor::songToMidi() const
 {
-    return songData->toMidi (hostBpm.load(), [this] (int slot) { return homeNote (slot); });
+    return songData->toMidi (hostBpm.load(), [this] (int slot) { return homeNote (slot); }, grooves::mapMark (getMapLayout()));
 }
 
 juce::File ParagonX1AudioProcessor::songDragFile() const
@@ -4946,7 +4987,7 @@ juce::File ParagonX1AudioProcessor::songBlocksDragFile (const std::vector<int>& 
     const auto file = folderOut.getChildFile (fileName + ".mid");
     file.deleteFile();
     if (juce::FileOutputStream out (file); out.openedOk())
-        part.toMidi (hostBpm.load(), [this] (int slot) { return homeNote (slot); }).writeTo (out);
+        part.toMidi (hostBpm.load(), [this] (int slot) { return homeNote (slot); }, grooves::mapMark (getMapLayout())).writeTo (out);
     return file;
 }
 
@@ -4973,7 +5014,7 @@ song::Columns ParagonX1AudioProcessor::songCreatorColumns (const juce::File& sou
 
 std::optional<song::Block> ParagonX1AudioProcessor::songBlockFor (const grooves::Entry& e) const
 {
-    if (const auto g = grooves::read (e.file, grooveLayout (e.folder)))
+    if (const auto g = readGroove (e.file))
         return songBlockFrom (*g, e.folder);
     return std::nullopt;
 }
@@ -5070,7 +5111,10 @@ int ParagonX1AudioProcessor::importSongMidi (const juce::File& file, bool withTe
     juce::MidiFile midi;
     if (! in.openedOk() || ! midi.readFrom (in))
         return 0;
-    auto imported = song::importMidi (midi, getNoteMap(), file.getFileNameWithoutExtension(), withTempo);
+    // 0.96.0: its notes read as any groove's are (a file PR7-D wrote by its mark, else its folder's map or AUTOMATIC),
+    // not the kit's own map.
+    const auto g = readGroove (file);
+    auto imported = song::importMidi (midi, g.has_value() ? g->map : getNoteMap(), file.getFileNameWithoutExtension(), withTempo);
     if (imported.isEmpty())
         return 0;
     auto s = *songData;

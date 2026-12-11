@@ -1579,16 +1579,16 @@ void SongTrack::fileDragExit (const juce::StringArray&)
 
 void SongTrack::filesDropped (const juce::StringArray& files, int x, int)
 {
-    // Each MIDI file a block (its notes through the kit's own map: a file from outside the groove folders has no
-    // FILES' MAP), one after another from the drop.
+    // Each MIDI file a block, one after another from the drop. 0.96.0: its notes read as any groove's are (its
+    // folder's NOTE MAP if it's in a linked folder, else AUTOMATIC: worked out from the file; a file PR7-D wrote by
+    // its mark), no longer through the kit's own map: the same file played other drums than in the GROOVES list.
     dropBeat = -1.0;
     auto beat = beatAt ((float) x);
-    const auto map = processor.getNoteMap();
     for (const auto& path : files)
         if (isMidiFile (path))
-            if (const auto g = grooves::read (juce::File (path), map))
+            if (const auto g = processor.readGroove (juce::File (path)))
             {
-                const auto index = processor.addBlockToSong (song::blockFrom (*g, map), beat);
+                const auto index = processor.addBlockToSong (song::blockFrom (*g, g->map), beat);
                 chosen = index;
                 beat = processor.getSong().blocks[(size_t) index].end();
             }

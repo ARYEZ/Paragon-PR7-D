@@ -168,7 +168,8 @@ namespace song
         std::vector<Hit> events() const;
         // The whole song as a MIDI file: its tempo changes (none: `bpm`; a glide written as steps a 16th apart), its time
         // signatures, each drum on `noteFor`'s note (below 0: left out).
-        juce::MidiFile toMidi (double bpm, const std::function<int (int slot)>& noteFor) const;
+        // `mark` (0.96.0): grooves::mapMark of the layout `noteFor` writes in (PR7-D reads the file back by it).
+        juce::MidiFile toMidi (double bpm, const std::function<int (int slot)>& noteFor, const juce::String& mark = {}) const;
 
         std::unique_ptr<juce::XmlElement> toXml() const;
         static Song fromXml (const juce::XmlElement&);

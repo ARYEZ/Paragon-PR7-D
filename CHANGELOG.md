@@ -2,6 +2,62 @@
 
 Each version's notes appear on its GitHub Release page.
 
+## 0.97.0
+
+The groove player, looked through end to end: why some grooves played the wrong drums or at an odd tempo, and why
+changing the map fixed some and broke others.
+
+- **Each groove now plays through its own map.** Groove packs are written for different drum layouts: Toontrack-style
+  packs for the GROOVE LIBRARY layout, many others for General MIDI, and some come in several folders, one per layout.
+  Before, one map covered a whole linked folder, so a General MIDI pack inside a folder set to GROOVE LIBRARY played its
+  high tom (note 50) as a cymbal's mute hit. On ROOT (PR7-D's own key order, not a groove layout at all), General MIDI's
+  toms on 47 and 48 became a crash and a ride.
+  - **AUTOMATIC, the new default for every folder** (your folders linked before come back on it): each groove's layout
+    is worked out from the groove itself.
+    - A folder or file name that says so wins: "GM" or "General MIDI" means General MIDI; "EZD", "EZdrummer", "SD3",
+      "Superior", "Toontrack", "EZX" or "SDX" means GROOVE LIBRARY.
+    - Otherwise the notes decide: GROOVE LIBRARY, unless the groove uses General MIDI's own notes (its toms on 50, the
+      clap, the tambourine, the cowbell) more than GROOVE LIBRARY could explain.
+  - **The NOTE MAP menu on a folder now sets that folder only** (and the folders inside it that have no choice of their
+    own). Before, it changed the whole linked folder, whichever pack you opened it on, which is why one change fixed
+    some grooves and broke others. The menu also says when a folder takes its choice from a folder above it, and AS THE
+    FOLDER ABOVE undoes a choice.
+  - **The same map everywhere a groove goes:** the list, the song track, the sequencer, GROOVE PARTS, FIND SIMILAR, and
+    dragging it out. A MIDI file dropped onto the song track, the sequencer grid or FIND SIMILAR used to go through the
+    SETTINGS map instead, so the same file played different drums depending on how it got in. The SETTINGS map now
+    only decides how the MIDI your DAW and controllers send plays the kit.
+  - **Files PR7-D writes say which layout their notes are in** (dragged grooves, the song, patterns), so dropping one
+    back in reads it exactly as written.
+  - **Linked folders inside other linked folders:** a groove now belongs to the innermost one. Before, whichever came
+    first in the list won.
+- **Tempo and length:**
+  - **The PLAYING line now says how the groove plays:** its tempo (your song's, or its own and whether that came from
+    the file or its name) and its map and why ("MAP: GENERAL MIDI · IN \"GM\""). Hover over it for the whole story.
+  - **Looping at your song's tempo while your DAW plays, a groove now keeps to your song's beats.** Clicked part-way
+    into a beat, it used to start its own beat 1 right there, half a beat off the music, which could sound like another
+    tempo.
+  - **A MIDI file whose tempo track ends later than its drums** (some programs end it where the whole song ended) no
+    longer makes the groove that long, with bars of silence before every repeat.
+  - **A tempo in a name is taken from the file and the three folders above it only.** It went all the way up the drive
+    before, so a "140 BPM" folder high above gave every groove under it without a tempo of its own that tempo.
+- **Every groove is read again once** after installing (its map is now part of what's remembered), so the list shows
+  "checking" for a while the first time.
+- **Not checked here:**
+  - Your own groove packs. They aren't on this computer, so the automatic layout rules are tested on grooves written
+    here the way those packs are laid out. If a pack still plays wrong drums, its NOTE MAP menu sets it by hand, and the
+    PLAYING line says what it was read as.
+  - Grooves inside groove databases (midiDB) in 6/8 or 12/8, whose timing can't be checked without one.
+  - PR7-S, which reads PR7-D's groove library too, still uses one map per linked folder. Each groove's own map is now
+    in the index for it to use.
+
+## 0.96.2
+
+- **The header shows the PR7-D mark alone**, at the left where the word PARAGON was: PARAGON is off every family app's header (the owner's choice). The plug-in's name (how DAWs find it) and the pedal's badge are unchanged.
+
+## 0.96.1
+
+- **CHECK FOR UPDATES works when GitHub is asked too often.** GitHub answers its update address only 60 times an hour per internet connection, and every Paragon app and plug-in on the computer (and PR7-U, which asks for all of them at once) counts against the same 60, so the check stopped at "GitHub answered 403 (asked too often)". When GitHub's API says no, the newest release is now read from GitHub's web pages instead (its page, its files list, and every newer version's notes from its CHANGELOG.md), which that limit doesn't cover (`Updates.cpp`, the family's copy).
+
 ## 0.96.0
 
 - **CHECK FOR UPDATES**, in SETTINGS > ABOUT, as the studio (PR7-S) got in its 0.296.0-0.299.1. It asks GitHub for

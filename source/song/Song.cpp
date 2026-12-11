@@ -305,11 +305,13 @@ namespace song
         return out;
     }
 
-    juce::MidiFile Song::toMidi (double bpm, const std::function<int (int)>& noteFor) const
+    juce::MidiFile Song::toMidi (double bpm, const std::function<int (int)>& noteFor, const juce::String& mark) const
     {
         constexpr int ticks = 960;
         juce::MidiMessageSequence track;
         track.addEvent (juce::MidiMessage::textMetaEvent (3, "Song"));
+        if (mark.isNotEmpty())
+            track.addEvent (juce::MidiMessage::textMetaEvent (1, mark));
         // The tempo (its changes: a glide as steps a 16th apart, each at the tempo half way through it) and the time
         // signatures.
         const auto tempoAt = [] (double b) { return juce::roundToInt (60.0e6 / juce::jlimit (1.0, 1000.0, b)); };

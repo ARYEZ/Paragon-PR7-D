@@ -128,20 +128,34 @@ namespace grooves
         Groove g;
         g.file = file;
         g.name = file.getFileNameWithoutExtension();
+        g.map = layout;
         auto tempoFound = false, signatureFound = false;
         auto lastHit = 0.0, endOfTrack = 0.0, lastNoteEnd = 0.0;
         for (int t = 0; t < midi.getNumTracks(); ++t)
+        {
+            // 0.96.0: a track's end counts only for a track with notes (a tempo track's end, or a whole song's on a
+            // file's first track, made a groove that long: bars of silence before every repeat).
+            auto trackEnd = 0.0;
+            auto trackHasNotes = false;
             for (const auto* e : *midi.getTrack (t))
             {
                 const auto& m = e->message;
                 const auto beat = m.getTimeStamp() / ticks;
                 if (m.isEndOfTrackMetaEvent())
-                    endOfTrack = juce::jmax (endOfTrack, beat);
+                    trackEnd = juce::jmax (trackEnd, beat);
+                else if (m.isTextMetaEvent() && m.getTextFromTextMetaEvent().startsWith ("PR7-D MAP: "))
+                {
+                    // 0.96.0: a file PR7-D wrote says which layout its notes are in.
+                    const auto name = m.getTextFromTextMetaEvent().fromFirstOccurrenceOf ("PR7-D MAP: ", false, false).trim();
+                    if (const auto l = synth::drums::notemap::layoutNames.indexOf (name, true); l >= 0)
+                        g.marked = (synth::drums::notemap::Layout) l;
+                }
                 else if (m.isTempoMetaEvent() && ! tempoFound && m.getTempoSecondsPerQuarterNote() > 0.0)
                 {
                     // To a thousandth: the file keeps microseconds a beat, so 90 BPM comes back as 89.99996.
                     g.bpm = std::round (60000.0 / m.getTempoSecondsPerQuarterNote()) / 1000.0;
                     g.bpmKnown = tempoFound = true;
+                    g.tempoFrom = TempoFrom::file;
                 }
                 else if (m.isTimeSignatureMetaEvent() && ! signatureFound)
                 {
@@ -159,10 +173,14 @@ namespace grooves
                     g.hits.push_back ({ beat, m.getNoteNumber(), m.getFloatVelocity() });
                     lastHit = juce::jmax (lastHit, beat);
                     lastNoteEnd = juce::jmax (lastNoteEnd, beat);
+                    trackHasNotes = true;
                 }
                 else if (m.isNoteOff())
                     lastNoteEnd = juce::jmax (lastNoteEnd, beat);
             }
+            if (trackHasNotes)
+                endOfTrack = juce::jmax (endOfTrack, trackEnd);
+        }
         if (g.hits.empty())
             return std::nullopt;
         std::stable_sort (g.hits.begin(), g.hits.end(), [] (const Hit& a, const Hit& b) { return a.beat < b.beat; });
@@ -170,14 +188,21 @@ namespace grooves
         // No tempo in the file: the one in its name, or its folders' (groove packs often name them "... 102 BPM").
         // 0.63.0: nor when the file's is 120, the MIDI default many programs write whatever the groove's tempo (a
         // "160 BPM" groove saved at 120 played at 120 with ORIGINAL TEMPO): a different tempo in a name wins then.
+        // 0.96.0: the file's own name and the three folders above it only (it went up to the drive's root: a "140 BPM"
+        // anywhere above set every groove under it without a tempo of its own).
         if (! tempoFound || std::abs (g.bpm - 120.0) < 1.0e-3)
-            for (auto f = file; f.getFullPathName().isNotEmpty() && f != f.getParentDirectory(); f = f.getParentDirectory())
+        {
+            auto f = file;
+            for (int level = 0; level < 4 && f.getFullPathName().isNotEmpty() && f != f.getParentDirectory(); ++level, f = f.getParentDirectory())
                 if (const auto bpm = tempoInName (f.getFileNameWithoutExtension()); bpm > 0.0)
                 {
                     g.bpm = bpm;
                     g.bpmKnown = true;
+                    g.tempoFrom = TempoFrom::name;
+                    g.tempoName = f.getFileNameWithoutExtension();
                     break;
                 }
+        }
 
         // Whole bars, up to the last hit's start (how long a drum note is held means nothing): a hit right on the
         // next bar line (a fill's closing crash) is the last bar's end, not a bar of its own. The track's end counts
@@ -196,18 +221,10 @@ namespace grooves
             && std::abs (endOfTrack * 4.0 - std::round (endOfTrack * 4.0)) < 0.02)
             g.lengthBeats = std::round (endOfTrack * 4.0) / 4.0;
 
-        // THE POWER HAND: the cymbal, hat or percussion played most.
-        std::array<int, 6> counts {};
+        useMap (g, layout);   // THE POWER HAND
         auto velocity = 0.0;
         for (const auto& h : g.hits)
-        {
             velocity += h.velocity;
-            if (h.note >= 0 && h.note < 128)
-                ++counts[(size_t) handOf (synth::drums::notemap::slotOf (layout, h.note))];
-        }
-        counts[0] = 0;
-        if (const auto most = std::max_element (counts.begin(), counts.end()); *most > 0)
-            g.hand = (PowerHand) std::distance (counts.begin(), most);
 
         // FEEL (our own measure): the hits off the beat, each near the straight grid (quarter and half beats) or the
         // triplet one (thirds and sixths of a beat); swung when the triplet ones are more (and at least two).
@@ -235,7 +252,82 @@ namespace grooves
         return g;
     }
 
-    juce::MidiFile toMidi (const Groove& g, double bpm, float velocityScale, const std::function<int (int)>& noteFor, TempoFactor factor)
+    void useMap (Groove& g, const Map& map)
+    {
+        // THE POWER HAND: the cymbal, hat or percussion played most.
+        g.map = map;
+        std::array<int, 6> counts {};
+        for (const auto& h : g.hits)
+            if (h.note >= 0 && h.note < 128)
+                ++counts[(size_t) handOf (synth::drums::notemap::slotOf (map, h.note))];
+        counts[0] = 0;
+        g.hand = PowerHand::none;
+        if (const auto most = std::max_element (counts.begin(), counts.end()); *most > 0)
+            g.hand = (PowerHand) std::distance (counts.begin(), most);
+    }
+
+    juce::String mapMark (Layout layout)
+    {
+        return "PR7-D MAP: " + synth::drums::notemap::layoutNames[juce::jlimit (0, synth::drums::notemap::layoutNames.size() - 1, (int) layout)];
+    }
+
+    Layout detectLayout (const Groove& g, juce::String* why)
+    {
+        const auto say = [why] (const juce::String& text) { if (why != nullptr) *why = text; };
+        if (g.marked.has_value())
+        {
+            say ("written so by PR7-D");
+            return *g.marked;
+        }
+        // Names: the file's, then up to three folders above (the nearest that says wins). Whole words only.
+        auto f = g.file;
+        for (int level = 0; level < 4 && f.getFullPathName().isNotEmpty() && f != f.getParentDirectory(); ++level, f = f.getParentDirectory())
+        {
+            const auto text = (level == 0 ? f.getFileNameWithoutExtension() : f.getFileName()).toUpperCase();
+            juce::StringArray words;
+            words.addTokens (text.replaceCharacters ("-_.()[]&+,", "          "), " ", {});
+            words.removeEmptyStrings();
+            const auto has = [&words] (const char* w) { return words.contains (w); };
+            if (has ("GM") || text.contains ("GENERAL MIDI") || text.contains ("GENERAL-MIDI") || text.contains ("GENERAL_MIDI"))
+            {
+                say ((level == 0 ? "named \"" : "in \"") + (level == 0 ? f.getFileNameWithoutExtension() : f.getFileName()) + "\"");
+                return Layout::generalMidi;
+            }
+            for (const auto* w : { "EZD", "EZD2", "EZD3", "EZDRUMMER", "EZDRUMMER2", "EZDRUMMER3", "SD2", "SD3", "SUPERIOR", "TOONTRACK", "EZX", "SDX" })
+                if (has (w))
+                {
+                    say ((level == 0 ? "named \"" : "in \"") + (level == 0 ? f.getFileNameWithoutExtension() : f.getFileName()) + "\"");
+                    return Layout::grooveLibrary;
+                }
+        }
+        // The notes: each layout charged for the hits it reads badly.
+        const auto gm = synth::drums::notemap::generalMidi();
+        auto gmCharge = 0, libraryCharge = 0;
+        for (const auto& h : g.hits)
+        {
+            if (h.note < 0 || h.note > 127)
+                continue;
+            if (gm[(size_t) h.note] < 0)
+                ++gmCharge;   // General MIDI has no drum on it
+            switch (h.note)
+            {
+                case 6: case 39: case 50: case 54: case 56: case 58: case 76: case 83: case 94: case 95: case 106: case 107: case 118:
+                    ++libraryCharge;   // a rare articulation in GROOVE LIBRARY (a mute hit, ruffs...)
+                    break;
+                default: break;
+            }
+        }
+        if (libraryCharge > gmCharge && libraryCharge >= 2)
+        {
+            say ("from its notes (GM toms or percussion)");
+            return Layout::generalMidi;
+        }
+        say ("from its notes");
+        return Layout::grooveLibrary;
+    }
+
+    juce::MidiFile toMidi (const Groove& g, double bpm, float velocityScale, const std::function<int (int)>& noteFor, TempoFactor factor,
+                           const juce::String& mark)
     {
         constexpr int ticks = 960;
         const auto scale = 1.0 / factorOf (factor);
@@ -246,6 +338,8 @@ namespace grooves
             numerator = 4, denominator = 4;
         juce::MidiMessageSequence track;
         track.addEvent (juce::MidiMessage::textMetaEvent (3, g.name));
+        if (mark.isNotEmpty())
+            track.addEvent (juce::MidiMessage::textMetaEvent (1, mark));
         track.addEvent (juce::MidiMessage::tempoMetaEvent (juce::roundToInt (60.0e6 / juce::jmax (1.0, bpm))));
         track.addEvent (juce::MidiMessage::timeSignatureMetaEvent (numerator, denominator));
         for (const auto& h : g.hits)
